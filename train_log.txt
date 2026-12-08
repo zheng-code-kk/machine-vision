@@ -1,0 +1,12 @@
+训练时间: 2026-12-08T20:05:03
+训练集: 15 组 / 91 张图 / 76 条偏好对
+组: ['train_group_01', 'train_group_02', 'train_group_03', 'train_group_04', 'train_group_05', 'train_group_06', 'train_group_07', 'train_group_08', 'train_group_09', 'train_group_10', 'train_group_11', 'train_group_12', 'train_group_13', 'train_group_14', 'train_group_15']
+场景分布: {'街拍': 20, '建筑': 18, '风景': 18, '弱光': 18, '人像': 17}
+特征(11): ['sharpness', 'exposure', 'contrast', 'saturation', 'colorfulness', 'saliency_ratio', 'center_saliency', 'edge_density', 'skin_ratio', 'megapixels', 'clipping_ratio']
+模型: 场景条件化线性排序（Bradley-Terry 损失），l2=0.3, lr=0.05, epochs=800, seed=42
+最终 loss: 0.3927
+训练集 pairwise 准确率: 1.0000
+留一组CV pairwise 准确率: 0.7194 ± 0.3455 (n=15)
+留一组CV Top-1 选片一致率: 0.4667
+Python: 3.12.4
+sklearn: 1.9.0
