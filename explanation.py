@@ -1,32 +1,18 @@
+# explanation.py
 import os
 
-def generate_explanation(scene: str, features_df: pd.DataFrame, best_image_path: str) -> str:
-    best_row = features_df.iloc[0]
-    second_row = features_df.iloc[1] if len(features_df) > 1 else None
-    
+def generate_explanation(scene: str, results: list, best_image_path: str) -> str:
+    best_item = results[0]
     best_name = os.path.basename(best_image_path)
     
-    reason = f"本组判定为【{scene}】场景。推荐保留 {best_name}。"
+    # 基础理由
+    reason = f"本组主要识别为【{scene}】场景。推荐保留 {best_name}。"
     
-    if second_row is not None:
-        # 简单比对一下最高分和次高分的特征差异
-        diff_sharp = best_row["sharpness"] - second_row["sharpness"]
-        diff_exp = best_row["exposure"] - second_row["exposure"]
-        
-        details = []
-        if diff_sharp > 5:
-            details.append("清晰度更高")
-        if diff_exp > 5:
-            details.append("曝光更为合理")
-            
-        if details:
-            reason += f"相比次优图片，该图在{'、'.join(details)}方面表现更出色。"
-        else:
-            reason += "该图在各项技术指标上表现综合最优。"
-    else:
-        reason += "该图是组内唯一的候选照片。"
+    # 如果你有具体的特征差异（比如清晰度），可以取出来对比
+    # 这里做一个简单的分数展示，如果你能拿到 feats 里的具体数据，可以写得更具体
+    if len(results) > 1:
+        second_item = results[1]
+        score_diff = best_item["score"] - second_item["score"]
+        reason += f"该图在场景偏好模型中得分最高（领先次优图 {score_diff:.2f} 分），综合视觉特征表现最优。"
         
     return reason
-
-# 第二阶段扩展建议：在这里接入大模型 API（复用你发的那段代码）
-# 把 reason 作为一个基础事实，交给大模型润色，或者生成图像提示词
