@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""一键执行B分工：划分、提取特征、生成偏好对和训练场景标签模板。"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(command: list[str]) -> None:
+    print("执行：", " ".join(command))
+    subprocess.run(command, check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="划分20组图片，生成可供小组模型使用的特征表和偏好对。")
+    parser.add_argument("source", type=Path, help="包含20个原始组文件夹的目录")
+    parser.add_argument("output", type=Path, help="作业数据输出目录")
+    parser.add_argument("--seed", type=int, default=2026, help="固定划分随机种子")
+    parser.add_argument("--copy-mode", choices=("copy", "symlink"), default="copy")
+    args = parser.parse_args()
+
+    here = Path(__file__).resolve().parent
+    py = sys.executable
+    run([py, str(here / "split_dataset.py"), str(args.source), str(args.output),
+         "--seed", str(args.seed), "--copy-mode", args.copy_mode])
+    run([py, str(here / "feature_extractor.py"), str(args.output / "train_groups"),
+         str(args.output / "train_features.csv")])
+    run([py, str(here / "feature_extractor.py"), str(args.output / "val_groups"),
+         str(args.output / "val_features.csv")])
+    run([py, str(here / "make_pairs.py"), str(args.output / "train_features.csv"),
+         str(args.output / "train_pairs.csv")])
+    run([py, str(here / "prepare_scene_labels.py"), str(args.output / "train_groups"),
+         str(args.output / "train_scene_labels.csv")])
+    print("自动化步骤完成。请人工填写train_scene_labels.csv，并运行校验命令。")
+
+
+if __name__ == "__main__":
+    main()
