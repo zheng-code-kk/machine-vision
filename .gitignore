@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+/eval_testA.csv
+/scene_labels_testA.csv

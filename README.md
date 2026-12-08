@@ -3,9 +3,8 @@
 同一场景的一组照片里，自动判断场景类型，并给每张图打一个“值得保留”的分数。
 本项目只负责 **A：算法模型**，数据（B）与集成（C）在各自部分完成。
 
-> 当前状态：代码全部跑通，测试集 A 的 scene_labels_testA.csv 已产出；
-> rank_model.pkl 与 feature_weights.png 等 B 的三份 CSV 到位后执行 `train.py` / `extract_weights.py` 生成。
-> 更细的交接说明见 `交付说明.md`。
+> 准备好B的三份训练CSV后，运行`train.py`和`extract_weights.py`生成正式模型和权重图。
+> 交接说明见[A部分说明](A部分说明.md)，旧自检结果见[历史版本](https://github.com/zheng-code-kk/machine-vision/tree/e25d4dcdcccbed3a1e58091514335625dfb158b2)。
 
 ## 目录
 
@@ -47,7 +46,7 @@ python extract_weights.py
 python evaluate.py
 ```
 
-可通过`python evaluate.py --val-dir /path/to/val_groups --model /path/to/rank_model.pkl`指定已有数据和模型。仓库根目录的同名训练表和带`_mock`后缀的模型是仿真示例。
+可通过`python evaluate.py --val-dir /path/to/val_groups --model /path/to/rank_model.pkl`指定已有数据和模型。`rank_model_mock.pkl`供接口自检使用。仿真训练表可用`python mock_data.py`重新生成。
 
 ## 接口契约
 

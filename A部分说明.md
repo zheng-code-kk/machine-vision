@@ -12,9 +12,9 @@
 | `train.py` | 完成并跑通 | 一键训练，带数据校验与留一组交叉验证 |
 | `extract_weights.py` | 完成并跑通 | 生成 `feature_weights.png` |
 | `rank_model.pkl` | **待生成** | 需 B 的三份 CSV，一条命令即可产出 |
-| `feature_weights.png` | **待生成** | 同上。目前仓库里的 `*_mock.png` 是仿真数据版，用于验证图能画对 |
-| `scene_labels_testA.csv` | 完成 | 测试集 A 20 组的场景识别结果 |
-| `eval_testA.csv` | 完成 | 20 组链路自检明细 |
+| `feature_weights.png` | **待生成** | 同上。仿真权重图保存在[历史版本](https://github.com/zheng-code-kk/machine-vision/tree/e25d4dcdcccbed3a1e58091514335625dfb158b2) |
+| `scene_labels_testA.csv` | 已归档 | 测试集A的20组场景识别结果，可从上述历史版本获取 |
+| `eval_testA.csv` | 已归档 | 20组链路自检明细，可从上述历史版本获取 |
 
 ## 二、B → A 的数据格式
 
