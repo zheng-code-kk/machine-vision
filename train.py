@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
-from ranker import ID_COLUMNS, SCENES, SceneConditionalRanker, canonical_scene
+from ranker import ID_COLUMNS, SCENE_ALIASES, SceneConditionalRanker, canonical_scene
 
 
 def fail(msg: str):
@@ -77,6 +77,30 @@ def build_pairs(feats: pd.DataFrame, pairs: pd.DataFrame, args) -> Tuple[List[in
     if bad:
         print(f"[警告] {bad} 条偏好对在特征表中找不到对应图片，已跳过")
     return win, lose
+
+
+def build_scene_map(labels: pd.DataFrame, scene_col: str) -> dict[str, str | dict[str, float]]:
+    """将组级主场景和可选次场景转换为排序模型接受的标签。"""
+    group_ids = labels["group_id"].astype(str)
+    primary = labels[scene_col].fillna("").astype(str).str.strip().str.lower()
+    secondary = labels.get("secondary_scene", pd.Series("", index=labels.index))
+    secondary = secondary.fillna("").astype(str).str.strip().str.lower()
+    scene_map = {}
+    for group_id, main, other in zip(group_ids, primary, secondary):
+        if group_id in scene_map:
+            fail(f"{group_id}存在重复的场景标签行")
+        if not main:
+            fail(f"{group_id}缺少主场景")
+        if not other:
+            scene_map[group_id] = canonical_scene(main)
+            continue
+        if main not in SCENE_ALIASES or other not in SCENE_ALIASES:
+            fail(f"{group_id}的主场景或次场景无效：{main}、{other}")
+        main_scene, secondary_scene = SCENE_ALIASES[main], SCENE_ALIASES[other]
+        if main_scene == secondary_scene:
+            fail(f"{group_id}的主场景和次场景重复：{main_scene}")
+        scene_map[group_id] = {main_scene: 0.7, secondary_scene: 0.3}
+    return scene_map
 
 
 def cv_evaluate(model_args, feats, scene_full, win, lose, groups):
@@ -142,8 +166,7 @@ def main():
         feats, pairs, labels, feature_cols, groups = load_tables(args)
     except FileNotFoundError as exc:
         ap.error(f"找不到训练输入：{exc.filename}。请先运行run_b.py并填写训练场景标签。")
-    scene_map = {str(g): canonical_scene(s) for g, s in
-                 zip(labels["group_id"], labels[args.scene_col])}
+    scene_map = build_scene_map(labels, args.scene_col)
     missing = [g for g in groups if g not in scene_map]
     if missing:
         fail(f"这些训练组没有场景标签：{missing}")
@@ -160,11 +183,14 @@ def main():
     train_acc = model.pairwise_accuracy(feats, scene_full, win, lose)
     model.save(args.out_model)
 
+    primary_labels = labels.loc[labels["group_id"].astype(str).isin(groups), args.scene_col]
+    dual_count = sum(isinstance(scene_map[group], dict) for group in groups)
     lines = [
         f"训练时间: {dt.datetime.now().isoformat(timespec='seconds')}",
         f"训练集: {len(groups)} 组 / {len(feats)} 张图 / {len(win)} 条偏好对",
         f"组: {groups}",
-        f"场景分布: {pd.Series(scene_full).value_counts().to_dict()}",
+        f"主场景分布（按组）: {primary_labels.map(canonical_scene).value_counts().to_dict()}",
+        f"双场景组: {dual_count}/{len(groups)}（主场景0.7，次场景0.3）",
         f"特征({len(feature_cols)}): {feature_cols}",
         f"模型: 场景条件化线性排序（Bradley-Terry 损失），l2={args.l2}, lr={args.lr}, "
         f"epochs={args.epochs}, seed={args.seed}",
