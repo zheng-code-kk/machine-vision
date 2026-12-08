@@ -1,23 +1,31 @@
-"""在测试集A（20 组带 GT.jpg）上自检：场景识别 -> 打分 -> 是否选中 GT。
+"""在测试集A（20 组带 GT.jpg）上自检：场景识别 -> 打分 -> GT 排第几。
 
 用法：python eval_testA.py --image-dir /path/to/testA
 
-注意：这是 A 自己的链路自检，不是最终成绩；测试集B的选片结果由 C 统一提交。
+修复要点：原来用两套扩展名规则各列一次文件，再按下标取 names[i]，
+00.JPG 这类大写后缀会让名单少一项、分数整体错位。
+现在统一走 features.list_images，分数按行贴回同一张表，GT 按名字查（大小写无关）。
+评测口径与 evaluate.py 一致：GT.jpg 参与排序，看它是否排第一。
 """
 from __future__ import annotations
 
 import argparse
 import os
 
-import numpy as np
 import pandas as pd
 
-from features import extract_folder
+from features import (attach_scores, ensure_same_images, extract_folder,
+                      find_gt, list_images, rank_table)
 from project_paths import DATA_DIR, MODEL_PATH
 from ranker import SceneConditionalRanker, predict_scores
-from scene_classifier import ClipSceneClassifier, heuristic_probs, list_groups
+from scene_classifier import get_scene_probs, probs_to_scene
 
-IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
+
+def _group_dirs(root: str):
+    subs = [d for d in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, d))]
+    if subs:
+        return [(d, os.path.join(root, d)) for d in subs]
+    return [(os.path.basename(os.path.abspath(root)), root)]
 
 
 def main():
@@ -26,65 +34,59 @@ def main():
     ap.add_argument("--model", default=str(MODEL_PATH))
     ap.add_argument("--method", choices=["auto", "clip", "heuristic"], default="auto")
     ap.add_argument("--out", default="eval_testA.csv")
-    ap.add_argument("--max-per-group", type=int, default=6, help="场景投票每组用几张图，与 scene_classifier 保持一致")
+    ap.add_argument("--max-per-group", type=int, default=6, help="场景投票每组用几张图")
     args = ap.parse_args()
 
     model = SceneConditionalRanker.load(args.model)
-    clf = None
-    if args.method in ("auto", "clip"):
-        try:
-            clf = ClipSceneClassifier()
-        except Exception as e:
-            print(f"[警告] CLIP 不可用（{type(e).__name__}），改用启发式分类器")
-            clf = None
+    rows, hit1, hit3, n = [], 0, 0, 0
 
-    groups = list_groups(args.image_dir)
-    rows, hit1, hit3 = [], 0, 0
-
-    for gid, files in groups:
-        files = [f for f in files if f.lower().endswith(IMG_EXT)]
-        if not files:
+    for gid, gdir in _group_dirs(args.image_dir):
+        names = list_images(gdir)
+        if not names:
             continue
-        paths = [os.path.join(args.image_dir, gid, f) for f in files]
-        vote_paths = paths[: args.max_per_group]
 
-        if clf is not None:
-            probs = clf.image_probs(vote_paths).mean(axis=0)
-        else:
-            probs = np.mean([heuristic_probs(extract_folder_one(p)) for p in vote_paths], axis=0)
-        scene = {s: float(p) for s, p in zip(["人像", "风景", "建筑", "街拍", "弱光"], probs)}
+        # 1) 场景投票
+        vote_paths = [os.path.join(gdir, f) for f in names[: args.max_per_group]]
+        probs, method = get_scene_probs(vote_paths, method=args.method)
+        scene = probs_to_scene(probs)
 
-        df = extract_folder(os.path.join(args.image_dir, gid))
-        scores = predict_scores(df, scene, model=model)
-        order = np.argsort(-scores)
-        names = df["image_name"].tolist()
-        rank = {names[i]: r + 1 for r, i in enumerate(order)}
+        # 2) 特征 + 分数：同一张表，按行对齐，长度不符直接抛错
+        df = extract_folder(gdir)
+        ensure_same_images(df["image_name"], names)
+        df = attach_scores(df, predict_scores(df, scene, model=model))
+        ranked = rank_table(df)
 
-        gt_rank = rank.get("GT.jpg")
+        # 3) GT 按名字查名次（GT.jpg / gt.JPG 都认）
+        gts = find_gt(names)
+        gt_rank = None
+        if gts:
+            hit = ranked[ranked["image_name"].str.lower() == gts[0].lower()]
+            gt_rank = int(hit["rank"].iloc[0]) if len(hit) else None
         if gt_rank == 1:
             hit1 += 1
         if gt_rank is not None and gt_rank <= 3:
             hit3 += 1
 
+        n += 1
+        top1 = ranked.iloc[0]
         rows.append({
             "group_id": gid,
             "scene": "、".join(f"{k}{v:.2f}" for k, v in sorted(scene.items(), key=lambda x: -x[1])[:2]),
-            "top1": names[order[0]],
+            "top1": top1["image_name"],
+            "top1_score": round(float(top1["score"]), 4),
+            "gt": gts[0] if gts else "",
             "gt_rank": gt_rank,
             "correct": int(gt_rank == 1),
+            "method": method,
+            "n_images": len(df),
         })
-        print(f"{gid}: 选中 {names[order[0]]}   GT 排名 {gt_rank}")
+        print(f"{gid}: 选中 {top1['image_name']}({top1['score']:.3f})   "
+              f"GT={gts[0] if gts else '未找到'} 名次 {gt_rank}  [{method}]")
 
-    n = len(rows)
-    df = pd.DataFrame(rows)
-    df.to_csv(args.out, index=False, encoding="utf-8-sig")
+    out = pd.DataFrame(rows)
+    out.to_csv(args.out, index=False, encoding="utf-8-sig")
     print(f"\nTop-1 {hit1}/{n} = {hit1 / n:.2f}   Top-3 {hit3}/{n} = {hit3 / n:.2f}")
     print(f"明细 -> {args.out}")
-
-
-def extract_folder_one(path):
-    from features import extract_features
-    return extract_features(path)
 
 
 if __name__ == "__main__":

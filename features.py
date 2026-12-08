@@ -5,11 +5,81 @@
 from __future__ import annotations
 
 import os
-from typing import Dict, List
+from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from PIL import Image
+
+# ---------------- 图片枚举与分数对齐（全项目唯一入口） ----------------
+# 之前各模块各写一套扩展名规则，再按列表下标把分数贴回文件名，会静默错位：
+# 00.JPG 没被列出来 -> 名单少一项 -> 第 1 个分数贴到 01.png 上。
+# 规矩：① 只在这里枚举图片；② 分数只能贴回产生它的那张表；③ 对齐前强校验。
+
+IMG_EXTS: Tuple[str, ...] = (
+    ".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".webp", ".tif", ".tiff",
+)
+
+
+def is_image(name: str) -> bool:
+    """大小写无关的图片判断：00.JPG 与 00.jpg 等价。"""
+    return os.path.splitext(str(name))[1].lower() in IMG_EXTS
+
+
+def is_gt(name: str) -> bool:
+    """真值文件（GT.jpg / gt.JPG / GT.png），只用于评测，不参与选片。"""
+    return os.path.splitext(os.path.basename(str(name)))[0].lower() == "gt"
+
+
+def list_images(folder: str, exclude_gt: bool = False) -> List[str]:
+    """列出文件夹里的图片文件名，排序稳定，扩展名大小写无关。"""
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f"文件夹不存在：{folder}")
+    names = [f for f in os.listdir(folder)
+             if is_image(f) and os.path.isfile(os.path.join(folder, f))]
+    if exclude_gt:
+        names = [f for f in names if not is_gt(f)]
+    return sorted(names)
+
+
+def find_gt(names: Iterable[str]) -> List[str]:
+    """在文件名列表里找出真值文件，大小写无关。"""
+    return [n for n in names if is_gt(n)]
+
+
+def ensure_same_images(names_from_table: Sequence[str], files_on_disk: Sequence[str]) -> None:
+    """校验特征表和磁盘文件是同一批图，不一致立刻报错，绝不静默错位。"""
+    a = {str(n).lower() for n in names_from_table}
+    b = {str(n).lower() for n in files_on_disk}
+    if a == b:
+        return
+    raise ValueError(
+        "特征表与磁盘图片不一致，不能按下标对应分数。"
+        f" 仅表里有：{sorted(a - b)}；仅磁盘有：{sorted(b - a)}"
+    )
+
+
+def attach_scores(df: pd.DataFrame, scores: Sequence[float], score_col: str = "score") -> pd.DataFrame:
+    """把分数按行贴回产生它的那张表，长度不符直接抛错。"""
+    arr = np.asarray(scores, dtype=np.float64).ravel()
+    if len(arr) != len(df):
+        raise ValueError(
+            f"分数个数 {len(arr)} 与表格行数 {len(df)} 不一致："
+            "说明打分用的图片和这张表不是同一批"
+        )
+    out = df.copy()
+    out[score_col] = arr
+    return out
+
+
+def rank_table(df: pd.DataFrame, score_col: str = "score") -> pd.DataFrame:
+    """按分数降序并加 rank 列（从 1 开始）。"""
+    if df.empty:
+        return df.assign(**{score_col: [], "rank": []})
+    out = df.sort_values(score_col, ascending=False).reset_index(drop=True)
+    out["rank"] = np.arange(1, len(out) + 1)
+    return out
+
 
 FEATURE_COLUMNS: List[str] = [
     "sharpness",      # 拉普拉斯方差取对数，衡量对焦/清晰度
@@ -114,21 +184,25 @@ def extract_features(path: str) -> Dict[str, float]:
     }
 
 
-def extract_folder(root: str, group_col: str = "group_id") -> pd.DataFrame:
-    """遍历 root 下的 group 子文件夹（或直接是图片），输出特征表。"""
+def extract_folder(root: str, group_col: str = "group_id", exclude_gt: bool = False) -> pd.DataFrame:
+    """遍历 root 下的 group 子文件夹（或直接是图片），输出特征表。
+
+    图片判定统一走 is_image()，扩展名大小写无关（00.JPG 也会被收进来）。
+    exclude_gt=True 时跳过 GT.jpg：真值是答案，不能当候选图。
+    """
     rows = []
     entries = sorted(os.listdir(root))
     subdirs = [d for d in entries if os.path.isdir(os.path.join(root, d))]
     if subdirs:
         for d in subdirs:
             for f in sorted(os.listdir(os.path.join(root, d))):
-                if f.lower().endswith((".jpg", ".jpeg", ".png", ".bmp")):
+                if is_image(f) and not (exclude_gt and is_gt(f)):
                     rec = {group_col: d, "image_name": f}
                     rec.update(extract_features(os.path.join(root, d, f)))
                     rows.append(rec)
     else:
         for f in entries:
-            if f.lower().endswith((".jpg", ".jpeg", ".png", ".bmp")):
+            if is_image(f) and not (exclude_gt and is_gt(f)):
                 rec = {group_col: os.path.basename(os.path.abspath(root)), "image_name": f}
                 rec.update(extract_features(os.path.join(root, f)))
                 rows.append(rec)

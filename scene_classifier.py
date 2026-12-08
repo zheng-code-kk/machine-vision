@@ -19,7 +19,7 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 import numpy as np
 import pandas as pd
 
-from features import extract_features
+from features import extract_features, is_image
 from ranker import SCENES, canonical_scene
 
 PROMPTS = {
@@ -52,15 +52,21 @@ PROMPTS = {
     ],
 }
 
-IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
+IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")  # 保留给旧代码引用，实际判定一律走 is_image()
 
 
-def list_groups(root: str):
+def list_groups(root: str, exclude_gt: bool = False):
+    """每组 -> (group_id, 图片文件名列表)。图片判定复用 features.is_image，大小写无关。"""
     subdirs = [d for d in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, d))]
     if subdirs:
-        return [(d, [f for f in sorted(os.listdir(os.path.join(root, d))) if f.lower().endswith(IMG_EXT)])
-                for d in subdirs]
-    files = [f for f in sorted(os.listdir(root)) if f.lower().endswith(IMG_EXT)]
+        out = []
+        for d in subdirs:
+            files = [f for f in sorted(os.listdir(os.path.join(root, d))) if is_image(f)]
+            if exclude_gt:
+                files = [f for f in files if f.lower() != "gt" + os.path.splitext(f)[1].lower()]
+            out.append((d, files))
+        return out
+    files = [f for f in sorted(os.listdir(root)) if is_image(f)]
     return [(os.path.basename(os.path.abspath(root)), files)]
 
 
@@ -121,6 +127,74 @@ class ClipSceneClassifier:
         return probs
 
 
+_MODEL_CACHE: dict = {}
+_MODEL_FAILED: set = set()  # 加载失败过的模型，之后直接走启发式，不每组重试
+
+
+def get_classifier(model_name: str = "openai/clip-vit-base-patch32", device: str = "cpu"):
+    """全局只加载一次 CLIP。原来每评一组 new 一次，等于反复读 600MB 权重。"""
+    key = (model_name, device)
+    if key not in _MODEL_CACHE:
+        _MODEL_CACHE[key] = ClipSceneClassifier(model_name, device)
+    return _MODEL_CACHE[key]
+
+
+def probs_to_scene(probs) -> dict:
+    """概率向量 -> {"人像":0.1,"风景":0.8,...} 软标签字典。"""
+    return {s: float(p) for s, p in zip(SCENES, np.asarray(probs).ravel())}
+
+
+def get_scene_probs(paths, method: str = "auto", model_name: str = "openai/clip-vit-base-patch32",
+                    device: str = "cpu"):
+    """一组图的场景概率，返回 (probs, method)。
+
+    method="auto"：能加载 CLIP 就用 CLIP，失败自动退化为启发式；
+    没装 torch / 没网也不会让整条流水线崩掉。
+    """
+    paths = list(paths)
+    if not paths:
+        raise ValueError("get_scene_probs 收到空图片列表")
+
+    if method in ("auto", "clip"):
+        if (model_name, device) in _MODEL_FAILED and method == "auto":
+            method = "heuristic"
+        else:
+            try:
+                clf = get_classifier(model_name, device)
+                return clf.image_probs(paths).mean(axis=0), "clip"
+            except Exception as e:
+                _MODEL_FAILED.add((model_name, device))
+                if method == "clip":
+                    raise
+                print(f"[警告] CLIP 不可用（{type(e).__name__}: {e}），改用启发式分类器")
+
+    probs = np.mean([heuristic_probs(extract_features(p)) for p in paths], axis=0)
+    return probs, "heuristic"
+
+
+def classify_folder(image_dir: str, method: str = "auto", max_per_group: int = 6) -> pd.DataFrame:
+    """对 image_dir 下每个子文件夹做场景识别，返回带 soft_label 的 DataFrame。"""
+    rows = []
+    for gid, files in list_groups(image_dir, exclude_gt=True):
+        if not files:
+            continue
+        sample = files[:max_per_group]
+        paths = [os.path.join(image_dir, gid, f) for f in sample]
+        if not os.path.isdir(os.path.join(image_dir, gid)):
+            paths = [os.path.join(image_dir, f) for f in sample]
+        probs, used = get_scene_probs(paths, method=method)
+        top = int(np.argmax(probs))
+        rows.append({
+            "group_id": gid,
+            "scene": SCENES[top],
+            "confidence": round(float(probs[top]), 4),
+            "soft_label": format_soft(probs),
+            "method": used,
+            "n_images": len(sample),
+        })
+    return pd.DataFrame(rows)
+
+
 def heuristic_probs(feat: dict) -> np.ndarray:
     skin = feat.get("skin_ratio", 0.0)
     bright = feat.get("exposure", 0.5)
@@ -155,30 +229,18 @@ def main():
     ap.add_argument("--max-per-group", type=int, default=6, help="每组最多取几张图投票，控制耗时")
     args = ap.parse_args()
 
-    groups = list_groups(args.image_dir)
-    clf = None
-    method = args.method
-    if method in ("auto", "clip"):
-        try:
-            clf = ClipSceneClassifier(args.model)
-            method = "clip"
-            print(f"CLIP 已加载：{args.model}")
-        except Exception as e:
-            if args.method == "clip":
-                raise
-            print(f"[警告] CLIP 不可用（{type(e).__name__}: {e}），改用启发式分类器")
-            method = "heuristic"
+    groups = list_groups(args.image_dir, exclude_gt=True)
 
     rows = []
     for gid, files in groups:
         if not files:
             continue
         sample = files[: args.max_per_group]
-        paths = [os.path.join(args.image_dir, gid, f) for f in sample]
-        if clf is not None:
-            probs = clf.image_probs(paths).mean(axis=0)
-        else:
-            probs = np.mean([heuristic_probs(extract_features(p)) for p in paths], axis=0)
+        gdir = os.path.join(args.image_dir, gid)
+        if not os.path.isdir(gdir):
+            gdir = args.image_dir
+        paths = [os.path.join(gdir, f) for f in sample]
+        probs, used = get_scene_probs(paths, method=args.method, model_name=args.model)
 
         top = int(np.argmax(probs))
         rows.append({
@@ -186,10 +248,10 @@ def main():
             "scene": SCENES[top],
             "confidence": round(float(probs[top]), 4),
             "soft_label": format_soft(probs),
-            "method": method,
+            "method": used,
             "n_images": len(sample),
         })
-        print(f"{gid}: {SCENES[top]} {probs[top]:.2f}  ({format_soft(probs)})")
+        print(f"{gid}: {SCENES[top]} {probs[top]:.2f}  ({format_soft(probs)})  [{used}]")
 
     df = pd.DataFrame(rows)
     df.to_csv(args.out, index=False, encoding="utf-8-sig")
