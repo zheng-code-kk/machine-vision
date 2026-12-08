@@ -1,0 +1,4 @@
+# 可选依赖：只有场景识别用 CLIP 时才需要
+# 不装这两个包，系统仍可运行，场景识别会自动退化为启发式分类器（method 列标 heuristic）
+torch>=2.0
+transformers>=4.40

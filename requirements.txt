@@ -1,9 +1,9 @@
+# 基础依赖：不装 CLIP 也能跑（场景识别自动退化为启发式）
+# 想用 CLIP 提升场景识别精度，再装 requirements-clip.txt
 numpy>=1.24
 pandas>=2.0
 pillow>=10.0
 matplotlib>=3.7
-torch>=2.0
-transformers>=4.40
 scikit-learn>=1.3
 opencv-python-headless>=4.8
 gradio>=4.0
