@@ -1,19 +1,23 @@
 # pipeline.py
 import os
 import glob
+from pathlib import Path
 import pandas as pd
 
 # 1. 导入 A 和 B 的模块 (按照 A 提供的接口)
 from scene_classifier import ClipSceneClassifier
 from features import extract_folder
+from project_paths import MODEL_PATH
 from ranker import load_model, predict_scores
 
-def run_pipeline(group_folder_path: str):
+def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH):
     # 获取所有图片路径
     image_paths = sorted(glob.glob(os.path.join(group_folder_path, "*.png")) + 
                          glob.glob(os.path.join(group_folder_path, "*.jpg")))
     if not image_paths:
         return {"error": "文件夹中没有图片"}
+    if not Path(model_path).is_file():
+        return {"error": f"找不到排序模型：{model_path}。请先运行train.py。"}
 
     # 2. 自动识别场景 (调用 A 的代码)
     clf = ClipSceneClassifier()
@@ -31,7 +35,7 @@ def run_pipeline(group_folder_path: str):
     # 这里 feats 应该是一个 DataFrame 或者能够对应到每张图的结构
 
     # 4. 打分排序 (调用 A 的代码)
-    model = load_model("rank_model.pkl")
+    model = load_model(model_path)
     scores = predict_scores(feats, scene_dict, model=model) # 传入软标签字典
 
     # ---- 下面的逻辑根据 feats 和 scores 的结构进行适配 ----

@@ -1,6 +1,6 @@
 """在测试集A（20 组带 GT.jpg）上自检：场景识别 -> 打分 -> 是否选中 GT。
 
-用法：python eval_testA.py --image-dir ../data/testA --model rank_model.pkl
+用法：python eval_testA.py --image-dir /path/to/testA
 
 注意：这是 A 自己的链路自检，不是最终成绩；测试集B的选片结果由 C 统一提交。
 """
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from features import extract_folder
+from project_paths import DATA_DIR, MODEL_PATH
 from ranker import SceneConditionalRanker, predict_scores
 from scene_classifier import ClipSceneClassifier, heuristic_probs, list_groups
 
@@ -21,8 +22,8 @@ IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--image-dir", default="../data/testA")
-    ap.add_argument("--model", default="rank_model.pkl")
+    ap.add_argument("--image-dir", default=str(DATA_DIR / "testA"))
+    ap.add_argument("--model", default=str(MODEL_PATH))
     ap.add_argument("--method", choices=["auto", "clip", "heuristic"], default="auto")
     ap.add_argument("--out", default="eval_testA.csv")
     ap.add_argument("--max-per-group", type=int, default=6, help="场景投票每组用几张图，与 scene_classifier 保持一致")

@@ -13,6 +13,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from project_paths import MODEL_PATH, ROOT_DIR
 from ranker import SCENES, SceneConditionalRanker
 
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
@@ -21,8 +22,8 @@ plt.rcParams["axes.unicode_minus"] = False
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="rank_model.pkl")
-    ap.add_argument("--out", default="feature_weights.png")
+    ap.add_argument("--model", default=str(MODEL_PATH))
+    ap.add_argument("--out", default=str(ROOT_DIR / "feature_weights.png"))
     args = ap.parse_args()
 
     model = SceneConditionalRanker.load(args.model)

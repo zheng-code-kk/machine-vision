@@ -2,7 +2,7 @@
 
 对外接口（重要，C 的 pipeline 直接调用）：
     from ranker import load_model, predict_scores
-    model = load_model("rank_model.pkl")
+    model = load_model()
     scores = predict_scores(features_df, scene_type, model=model)
         features_df : DataFrame，一行为一张图，列名与训练时一致（id 列会被忽略）
         scene_type  : "风景" 这样的字符串，或 {"风景":0.8,"街拍":0.2} 软标签
@@ -16,10 +16,13 @@
 from __future__ import annotations
 
 import pickle
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
+
+from project_paths import MODEL_PATH
 
 SCENES: List[str] = ["人像", "风景", "建筑", "街拍", "弱光"]
 
@@ -183,7 +186,7 @@ class SceneConditionalRanker:
             pickle.dump(self, f)
 
     @staticmethod
-    def load(path: str) -> "SceneConditionalRanker":
+    def load(path: str | Path) -> "SceneConditionalRanker":
         with open(path, "rb") as f:
             obj = pickle.load(f)
         if not isinstance(obj, SceneConditionalRanker):
@@ -195,7 +198,7 @@ class SceneConditionalRanker:
 _DEFAULT_MODEL: Optional[SceneConditionalRanker] = None
 
 
-def load_model(path: str = "rank_model.pkl") -> SceneConditionalRanker:
+def load_model(path: str | Path = MODEL_PATH) -> SceneConditionalRanker:
     global _DEFAULT_MODEL
     _DEFAULT_MODEL = SceneConditionalRanker.load(path)
     return _DEFAULT_MODEL

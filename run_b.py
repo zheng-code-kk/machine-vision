@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from project_paths import DATA_DIR, ROOT_DIR
+
 
 def run(command: list[str]) -> None:
     print("执行：", " ".join(command))
@@ -17,12 +19,12 @@ def run(command: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="划分20组图片，生成可供小组模型使用的特征表和偏好对。")
     parser.add_argument("source", type=Path, help="包含20个原始组文件夹的目录")
-    parser.add_argument("output", type=Path, help="作业数据输出目录")
+    parser.add_argument("output", nargs="?", type=Path, default=DATA_DIR, help="数据输出目录，默认是仓库下的data")
     parser.add_argument("--seed", type=int, default=2026, help="固定划分随机种子")
     parser.add_argument("--copy-mode", choices=("copy", "symlink"), default="copy")
     args = parser.parse_args()
 
-    here = Path(__file__).resolve().parent
+    here = ROOT_DIR
     py = sys.executable
     run([py, str(here / "split_dataset.py"), str(args.source), str(args.output),
          "--seed", str(args.seed), "--copy-mode", args.copy_mode])

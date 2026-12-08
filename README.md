@@ -30,24 +30,24 @@ CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_E
 
 ## 快速开始
 
+默认路径以仓库根目录为准。B将数据写入`data/`，A读取同目录的三份训练表并生成`rank_model.pkl`，C读取该模型和`data/val_groups/`进行评测。
+
 ```bash
-# 1. 场景识别（对任意图片文件夹，按 group 子目录组织）
-python scene_classifier.py --image-dir ../data/testA --out scene_labels_testA.csv
+# B：将20组原图划分为训练集和验证集并生成CSV
+python run_b.py /path/to/testA
 
-# 2. 训练（等 B 的三份 CSV 到位后执行，这是产 rank_model.pkl 的唯一入口）
-python train.py --features data/train_features.csv \
-                --pairs data/train_pairs.csv \
-                --labels data/train_scene_labels.csv \
-                --out-model rank_model.pkl --log train_log.txt
+# 填好data/train_scene_labels.csv后校验
+python prepare_scene_labels.py data/train_groups data/train_scene_labels.csv --validate
 
-# 3. 权重图（报告素材）
-python extract_weights.py --model rank_model.pkl --out feature_weights.png
+# A：训练并导出权重图
+python train.py
+python extract_weights.py
 
-# 4. 自检
-python eval_testA.py --image-dir ../data/testA --model rank_model.pkl
+# C：评测5组验证图片
+python evaluate.py
 ```
 
-先用仿真数据验证链路：`python mock_data.py && python train.py --features data_mock/train_features.csv ...`
+可通过`python evaluate.py --val-dir /path/to/val_groups --model /path/to/rank_model.pkl`指定已有数据和模型。仓库根目录的同名训练表和带`_mock`后缀的模型是仿真示例。
 
 ## 接口契约
 
@@ -70,7 +70,7 @@ python eval_testA.py --image-dir ../data/testA --model rank_model.pkl
 ```python
 from ranker import load_model, predict_scores
 
-model = load_model("rank_model.pkl")
+model = load_model()
 scores = predict_scores(features_df, scene_type, model=model)
 # features_df: 一行一张图，列名与训练一致，id 列自动忽略
 # scene_type : "风景" 或 {"风景": 0.8, "街拍": 0.2}（软标签直接传）

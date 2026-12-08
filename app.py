@@ -1,13 +1,14 @@
 # app.py
 import gradio as gr
 from pipeline import run_pipeline
+from project_paths import ROOT_DIR
 
 def process_folder(folder_path):
     if not folder_path:
         return "请先输入文件夹路径", None, ""
     
     try:
-        result = run_pipeline(folder_path)
+        result = run_pipeline(str(ROOT_DIR / folder_path))
         if "error" in result:
             return result["error"], None, ""
             

@@ -19,6 +19,7 @@ from typing import List, Tuple
 import numpy as np
 import pandas as pd
 
+from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
 from ranker import ID_COLUMNS, SCENES, SceneConditionalRanker, canonical_scene
 
 
@@ -119,11 +120,11 @@ def cv_evaluate(model_args, feats, scene_full, win, lose, groups):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--features", default="data/train_features.csv")
-    ap.add_argument("--pairs", default="data/train_pairs.csv")
-    ap.add_argument("--labels", default="data/train_scene_labels.csv")
-    ap.add_argument("--out-model", default="rank_model.pkl")
-    ap.add_argument("--log", default="train_log.txt")
+    ap.add_argument("--features", default=str(DATA_DIR / "train_features.csv"))
+    ap.add_argument("--pairs", default=str(DATA_DIR / "train_pairs.csv"))
+    ap.add_argument("--labels", default=str(DATA_DIR / "train_scene_labels.csv"))
+    ap.add_argument("--out-model", default=str(MODEL_PATH))
+    ap.add_argument("--log", default=str(ROOT_DIR / "train_log.txt"))
     ap.add_argument("--winner-col", default="winner")
     ap.add_argument("--loser-col", default="loser")
     ap.add_argument("--scene-col", default="scene")
@@ -137,7 +138,10 @@ def main():
     random.seed(args.seed)
     np.random.seed(args.seed)
 
-    feats, pairs, labels, feature_cols, groups = load_tables(args)
+    try:
+        feats, pairs, labels, feature_cols, groups = load_tables(args)
+    except FileNotFoundError as exc:
+        ap.error(f"找不到训练输入：{exc.filename}。请先运行run_b.py并填写训练场景标签。")
     scene_map = {str(g): canonical_scene(s) for g, s in
                  zip(labels["group_id"], labels[args.scene_col])}
     missing = [g for g in groups if g not in scene_map]
