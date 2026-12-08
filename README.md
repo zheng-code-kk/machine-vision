@@ -3,8 +3,7 @@
 同一场景的一组照片里，自动判断场景类型，并给每张图打一个“值得保留”的分数。
 本项目只负责 **A：算法模型**，数据（B）与集成（C）在各自部分完成。
 
-> 准备好B的三份训练CSV后，运行`train.py`和`extract_weights.py`生成正式模型和权重图。
-> 交接说明见[A部分说明](A部分说明.md)，旧自检结果见[历史版本](https://github.com/zheng-code-kk/machine-vision/tree/e25d4dcdcccbed3a1e58091514335625dfb158b2)。
+> 仓库已包含真实训练数据和排序模型。训练与验证按`data/split_manifest.csv`分组，交接说明见[A部分说明](A部分说明.md)。
 
 ## 目录
 
@@ -16,7 +15,8 @@
 | `train.py` | 一键训练，产出 `rank_model.pkl` 与训练日志 |
 | `extract_weights.py` | 分场景特征权重图 `feature_weights.png` |
 | `eval_testA.py` | 在测试集 A（20 组带 GT）上自检 Top-1 / Top-3 |
-| `mock_data.py` | 生成仿真 CSV，仅用于验证代码链路 |
+| `test_contract.py` | 用真实训练照片和正式模型检查排序接口 |
+| `evaluate_val.py` | 按划分清单评测5个留出的真实验证组 |
 
 ## 安装
 
@@ -32,21 +32,19 @@ CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_E
 默认路径以仓库根目录为准。B将数据写入`data/`，A读取同目录的三份训练表并生成`rank_model.pkl`，C读取该模型和`data/val_groups/`进行评测。
 
 ```bash
-# B：将20组原图划分为训练集和验证集并生成CSV
-python run_b.py /path/to/testA
-
-# 填好data/train_scene_labels.csv后校验
+# 校验仓库自带的真实训练组场景标注
 python prepare_scene_labels.py data/train_groups data/train_scene_labels.csv --validate
 
 # A：训练并导出权重图
 python train.py
 python extract_weights.py
 
-# C：评测5组验证图片
-python evaluate.py
+# C：检查排序接口并评测5组验证图片
+python test_contract.py
+python evaluate_val.py
 ```
 
-可通过`python evaluate.py --val-dir /path/to/val_groups --model /path/to/rank_model.pkl`指定已有数据和模型。`rank_model_mock.pkl`供接口自检使用。仿真训练表可用`python mock_data.py`重新生成。
+需要从另一批原图生成训练表时，用`python run_b.py /path/to/testA /path/to/new-data`划分，再填写该批训练组的场景标注。
 
 ## 接口契约
 
@@ -56,13 +54,13 @@ python evaluate.py
 
 | group_id | image_name | sharpness | exposure | contrast | saturation | colorfulness | saliency_ratio | center_saliency | edge_density | skin_ratio | megapixels | clipping_ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| train_group_01 | 01.png | 2.31 | 0.44 | 0.21 | … | | | | | | | |
+| A01 | 03.png | 3.2196 | 0.4269 | 0.2206 | … | | | | | | | |
 
 列名以 `features.py` 的 `FEATURE_COLUMNS` 为准；若 B 少算某几列，`train.py` 会自动只用交集列，不会报错。
 
 `train_pairs.csv`：`group_id, winner, loser, label`，winner 是 GT，label 恒为 1。
 
-`train_scene_labels.csv`：`group_id, scene`，scene 取值 `人像/风景/建筑/街拍/弱光`（英文同义词也能自动映射）。
+`train_scene_labels.csv`：`group_id,scene,secondary_scene`。主场景和可选次场景均可选人像、风景、建筑、街拍或弱光（训练时支持英文同义词）。有次场景时主次权重分别为0.7和0.3，留空或使用旧版单场景表时主场景权重为1.0。
 
 ### A → C：一个函数
 
@@ -89,11 +87,11 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 \(p_s\) 是场景概率向量，\(\mathbf{w}_s\) 是场景专属权重偏置。同一张图在不同场景下得分不同，这就是“分场景偏好”的实现方式。训练用 Bradley-Terry 成对损失 + L2 正则，Adam 优化，特征做标准化。
 
-样本只有 15 组、约 90 个偏好对，所以故意用了**线性模型 + 强正则**，不用深度网络——这个数据量上深度模型必然过拟合。
+训练集有15组真实照片、88张图和73个组内偏好对，采用带L2正则的线性模型控制过拟合。
 
 ## 红线
 
-- 训练只读 `train_*`（15 组）。`train.py` 发现 `val` 开头的 group_id 会直接退出。
+- 训练使用`data/split_manifest.csv`中标为`train`的15组，另5组留作验证。
 - 场景识别是零样本推理，不参与训练，不看任何人工标签。
 - 测试集 A 只用于自检，不能反向调参。
 
@@ -101,12 +99,12 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 - 五类场景与测试集实际内容不完全匹配：A04 是螺旋桨飞机、A08 是帆船，这类“物体特写”没有对应类别，容易被判成弱光或人像。置信度普遍偏低（0.3~0.4），下游可据此判定低置信组。
 - `openai/clip-vit-base-patch32` 在 CPU 上对 140 张图做推理约 1 分钟，可接受；换 ViT-L/14 精度更高但模型 1.7 GB，答辩机器不一定吃得下。
-- 训练集只有 15 组、约 90 个偏好对，CV 波动会很大，报告里务必报置信区间，别只报一个点值。
+- 训练集只有15组、73个偏好对，报告里建议同时列出评测组数和命中组数。
 
 ## 交付物
 
 - [x] `scene_classifier.py`
 - [x] `train.py`
-- [x] `rank_model.pkl`（需 B 的 CSV 到位后执行一次 `train.py` 生成）
-- [x] `feature_weights.png`（同上）
+- [x] `rank_model.pkl`（由仓库中的三份真实训练CSV生成）
+- [ ] `feature_weights.png`（可运行`python extract_weights.py`导出当前模型的权重图）
 - [x] `train_log.txt`（训练细节，供报告“可重复实验”用）

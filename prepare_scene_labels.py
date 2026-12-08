@@ -32,6 +32,10 @@ def validate(path: Path, expected: list[str]) -> None:
     invalid = [row for row in rows if row.get("scene") not in SCENES]
     if invalid:
         raise ValueError(f"存在空白或非法场景标签：{invalid}")
+    for row in rows:
+        secondary = (row.get("secondary_scene") or "").strip()
+        if secondary and (secondary not in SCENES or secondary == row["scene"]):
+            raise ValueError(f"{row['group_id']}的次场景无效或与主场景重复：{secondary}")
     print(f"校验通过：{len(rows)}组训练场景均已标注。")
 
 
@@ -49,11 +53,12 @@ def main() -> None:
         raise FileExistsError(f"为避免覆盖人工标注，文件已存在：{args.output_csv}")
     args.output_csv.parent.mkdir(parents=True, exist_ok=True)
     with args.output_csv.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["group_id", "scene"])
+        writer = csv.DictWriter(f, fieldnames=["group_id", "scene", "secondary_scene"])
         writer.writeheader()
         writer.writerows({"group_id": group_id, "scene": ""} for group_id in groups)
     print(f"已生成标注模板：{args.output_csv}")
-    print("请逐组查看图片，在scene列填写：人像、风景、建筑、街拍、弱光。")
+    print("请逐组查看图片，填写主场景scene和可选的次场景secondary_scene。")
+    print("场景可选：人像、风景、建筑、街拍、弱光。")
     print("注意：不得为val_groups生成或填写场景标签。")
 
 
