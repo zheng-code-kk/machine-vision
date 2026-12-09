@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pickle
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Dict, Iterable, List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,12 @@ SCENE_ALIASES: Dict[str, str] = {
 }
 
 ID_COLUMNS = {"group_id", "image_name", "id", "path", "filename", "scene", "label"}
+NON_RANKING_COLUMNS = ID_COLUMNS | {"megapixels"}
+
+
+def ranking_feature_columns(columns: Iterable[str]) -> List[str]:
+    """保留排序特征，排除标识列和可能泄露真值的导出分辨率。"""
+    return [column for column in columns if column not in NON_RANKING_COLUMNS]
 
 
 def canonical_scene(name: str) -> str:
@@ -83,9 +89,8 @@ class SceneConditionalRanker:
     # ---------- 数据准备 ----------
     def _matrix(self, X) -> np.ndarray:
         if isinstance(X, pd.DataFrame):
-            cols = [c for c in X.columns if c not in ID_COLUMNS]
             if self.feature_names is None:
-                return X[cols].to_numpy(dtype=np.float64)
+                return X[ranking_feature_columns(X.columns)].to_numpy(dtype=np.float64)
             missing = [c for c in self.feature_names if c not in X.columns]
             if missing:
                 raise ValueError(f"特征表缺少列：{missing}。训练用的特征是 {self.feature_names}")
@@ -112,10 +117,11 @@ class SceneConditionalRanker:
 
     # ---------- 训练 ----------
     def fit(self, X, scene, win: Sequence[int], lose: Sequence[int]):
+        self.feature_names = ranking_feature_columns(X.columns) if isinstance(X, pd.DataFrame) else None
         Xm = self._matrix(X)
         n, d = Xm.shape
-        self.feature_names = ([c for c in X.columns if c not in ID_COLUMNS]
-                              if isinstance(X, pd.DataFrame) else [f"f{i}" for i in range(d)])
+        if self.feature_names is None:
+            self.feature_names = [f"f{i}" for i in range(d)]
         self.mean = Xm.mean(axis=0)
         self.std = Xm.std(axis=0)
         self.std[self.std < 1e-8] = 1.0

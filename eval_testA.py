@@ -16,11 +16,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 
 import pandas as pd
 
 from features import (attach_scores, ensure_same_images, extract_folder,
                       find_gt, list_images, rank_table)
+from prepare_candidates import load_preferences
 from project_paths import DATA_DIR, MODEL_PATH
 from ranker import SceneConditionalRanker, predict_scores
 from scene_classifier import SCENES, get_scene_probs, probs_to_scene
@@ -65,6 +67,7 @@ def main():
     ap.add_argument("--model", default=str(MODEL_PATH))
     ap.add_argument("--method", choices=["auto", "clip", "heuristic"], default="auto")
     ap.add_argument("--labels", default="", help="复用已算好的场景标签 CSV，跳过推理")
+    ap.add_argument("--preferences", type=Path, help="从选中图清单读取真值")
     ap.add_argument("--save-labels", default="", help="把本次场景结果存成 CSV，供下次 --labels 复用")
     ap.add_argument("--out", default="eval_testA.csv")
     ap.add_argument("--max-per-group", type=int, default=6, help="场景投票每组用几张图")
@@ -76,6 +79,7 @@ def main():
 
     model = SceneConditionalRanker.load(args.model)
     precomputed = _load_labels(args.labels) if args.labels else {}
+    preferences = load_preferences(args.preferences) if args.preferences is not None else None
     rows, label_rows, hit1, hit3, n = [], [], 0, 0, 0
 
     for gid, gdir in _group_dirs(args.image_dir):
@@ -109,11 +113,17 @@ def main():
         df = attach_scores(df, predict_scores(df, scene, model=model))
         ranked = rank_table(df)
 
-        # 3) GT 按名字查名次（GT.jpg / gt.JPG 都认）
-        gts = find_gt(names)
+        # 3) 模型完成打分后才读取本组真值。
+        if preferences is None:
+            gts = find_gt(names)
+        else:
+            preferred = preferences.get(gid)
+            if preferred not in names:
+                ap.error(f"{gid}的选中图在清单中缺失或不在候选图中：{preferred}")
+            gts = [preferred]
         gt_rank = None
         if gts:
-            hit = ranked[ranked["image_name"].str.lower() == gts[0].lower()]
+            hit = ranked[ranked["image_name"] == gts[0]]
             gt_rank = int(hit["rank"].iloc[0]) if len(hit) else None
         if gt_rank == 1:
             hit1 += 1

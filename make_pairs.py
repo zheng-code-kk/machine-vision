@@ -8,11 +8,14 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+from prepare_candidates import load_preferences
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="自动生成训练偏好对。")
     parser.add_argument("train_features", type=Path, help="train_features.csv路径")
     parser.add_argument("output_csv", type=Path, help="train_pairs.csv输出路径")
+    parser.add_argument("--preferences", type=Path, help="独立的选中图清单")
     return parser.parse_args()
 
 
@@ -31,10 +34,14 @@ def main() -> None:
         for row in reader:
             grouped[row["group_id"]].append(row["image_name"])
 
+    preferences = load_preferences(args.preferences) if args.preferences is not None else None
     pairs: list[dict[str, object]] = []
     for group_id in sorted(grouped):
         names = grouped[group_id]
-        gt_names = [name for name in names if is_gt(name)]
+        if preferences is None:
+            gt_names = [name for name in names if is_gt(name)]
+        else:
+            gt_names = [name for name in names if name == preferences.get(group_id)]
         if len(gt_names) != 1:
             raise ValueError(f"{group_id}应且只能有一个GT图片，实际为{gt_names}")
         winner = gt_names[0]

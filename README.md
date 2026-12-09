@@ -57,6 +57,7 @@ python evaluate_val.py
 | A01 | 03.png | 3.2196 | 0.4269 | 0.2206 | … | | | | | | | |
 
 列名以 `features.py` 的 `FEATURE_COLUMNS` 为准；若 B 少算某几列，`train.py` 会自动只用交集列，不会报错。
+`megapixels`保留在特征表中用于数据检查，排序训练和新模型打分时会忽略该列。
 
 `train_pairs.csv`：`group_id, winner, loser, label`，winner 是 GT，label 恒为 1。
 

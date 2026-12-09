@@ -1,13 +1,12 @@
-训练时间: 2026-12-09T00:30:21
+训练时间: 2026-12-09T10:45:54
 训练集: 15 组 / 88 张图 / 73 条偏好对
 组: ['A01', 'A02', 'A03', 'A05', 'A06', 'A07', 'A08', 'A09', 'A10', 'A12', 'A13', 'A14', 'A15', 'A16', 'A19']
 主场景分布（按组）: {'风景': 10, '建筑': 3, '人像': 1, '弱光': 1}
 双场景组: 6/15（主场景0.7，次场景0.3）
-特征(11): ['sharpness', 'exposure', 'contrast', 'saturation', 'colorfulness', 'saliency_ratio', 'center_saliency', 'edge_density', 'skin_ratio', 'megapixels', 'clipping_ratio']
+特征(10): ['sharpness', 'exposure', 'contrast', 'saturation', 'colorfulness', 'saliency_ratio', 'center_saliency', 'edge_density', 'skin_ratio', 'clipping_ratio']
 模型: 场景条件化线性排序（Bradley-Terry 损失），l2=0.3, lr=0.05, epochs=800, seed=42
-最终 loss: 0.4308
-训练集 pairwise 准确率: 0.9041
-留一组CV pairwise 准确率: 0.8400 ± 0.1841 (n=15)
-留一组CV Top-1 选片一致率: 0.4667
-Python: 3.12.8
-sklearn: 1.6.1
+最终 loss: 0.4961
+训练集 pairwise 准确率: 0.8493
+留一组CV pairwise 准确率: 0.8489 ± 0.2406 (n=15)
+留一组CV Top-1 选片一致率: 0.6667
+Python: 3.12.16
