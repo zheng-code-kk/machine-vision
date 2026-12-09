@@ -7,8 +7,7 @@ import argparse
 import csv
 from pathlib import Path
 
-
-SCENES = {"人像", "风景", "建筑", "街拍", "弱光"}
+from ranker import SCENES
 
 
 def parse_args() -> argparse.Namespace:
@@ -58,7 +57,7 @@ def main() -> None:
         writer.writerows({"group_id": group_id, "scene": ""} for group_id in groups)
     print(f"已生成标注模板：{args.output_csv}")
     print("请逐组查看图片，填写主场景scene和可选的次场景secondary_scene。")
-    print("场景可选：人像、风景、建筑、街拍、弱光。")
+    print(f"场景可选：{'、'.join(SCENES)}。")
     print("注意：不得为val_groups生成或填写场景标签。")
 
 

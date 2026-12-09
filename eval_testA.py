@@ -25,7 +25,7 @@ from features import (attach_scores, ensure_same_images, extract_folder,
 from prepare_candidates import load_preferences
 from project_paths import DATA_DIR, MODEL_PATH
 from ranker import SceneConditionalRanker, predict_scores
-from scene_classifier import SCENES, get_scene_probs, probs_to_scene
+from scene_classifier import SCENES, SCENE_METHODS, SCENE_SCHEMA, UNKNOWN_SCENE, get_scene_probs, probs_to_scene
 
 
 def _group_dirs(root: str):
@@ -36,27 +36,38 @@ def _group_dirs(root: str):
 
 
 def _parse_soft(text: str) -> dict:
-    """把 "风景0.85;建筑0.11" 解析成 {"风景":0.85,"建筑":0.11}。"""
+    """把 "森林0.85;建筑0.11" 解析成 {"森林":0.85,"建筑":0.11}。"""
     out = {}
     for part in str(text).split(";"):
         part = part.strip()
+        if not part:
+            continue
         for scene in SCENES:
             if part.startswith(scene):
-                try:
-                    out[scene] = float(part[len(scene):])
-                except ValueError:
-                    pass
+                value = float(part[len(scene):])
+                if not 0 <= value <= 1:
+                    raise ValueError(f"场景概率超出范围：{part}")
+                out[scene] = value
                 break
+        else:
+            raise ValueError(f"无法识别软标签：{part}")
     return out
 
 
 def _load_labels(path: str) -> dict:
     """读 scene_classifier 产出的 CSV：优先用 soft_label，退回 scene 字符串。"""
-    df = pd.read_csv(path, encoding="utf-8-sig")
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+    if "method" in df.columns and "scene_schema" not in df.columns:
+        raise ValueError(f"{path}使用旧场景定义，请重新生成场景结果。")
+    if "scene_schema" in df.columns and not df["scene_schema"].eq(SCENE_SCHEMA).all():
+        raise ValueError(f"{path}的场景定义与当前代码不一致，请重新生成场景结果。")
     labels = {}
     for _, r in df.iterrows():
-        soft = _parse_soft(r.get("soft_label", "")) if "soft_label" in df.columns else {}
-        labels[str(r["group_id"])] = soft if soft else str(r["scene"])
+        scene = r["scene"]
+        soft = _parse_soft(r.get("soft_label", ""))
+        if scene not in (*SCENES, UNKNOWN_SCENE):
+            raise ValueError(f"{path}包含未知场景：{scene}")
+        labels[r["group_id"]] = soft or ({scene: 1.0} if scene != UNKNOWN_SCENE else {})
     print(f"复用场景标签：{path}（{len(labels)} 组），跳过 CLIP 推理")
     return labels
 
@@ -65,7 +76,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image-dir", default=str(DATA_DIR / "testA"))
     ap.add_argument("--model", default=str(MODEL_PATH))
-    ap.add_argument("--method", choices=["auto", "clip", "heuristic"], default="auto")
+    ap.add_argument("--method", choices=SCENE_METHODS, default="auto")
     ap.add_argument("--labels", default="", help="复用已算好的场景标签 CSV，跳过推理")
     ap.add_argument("--preferences", type=Path, help="从选中图清单读取真值")
     ap.add_argument("--save-labels", default="", help="把本次场景结果存成 CSV，供下次 --labels 复用")
@@ -77,8 +88,11 @@ def main():
         print(f"[错误] 图片目录不存在：{args.image_dir}")
         sys.exit(1)
 
-    model = SceneConditionalRanker.load(args.model)
-    precomputed = _load_labels(args.labels) if args.labels else {}
+    try:
+        model = SceneConditionalRanker.load(args.model)
+        precomputed = _load_labels(args.labels) if args.labels else {}
+    except ValueError as exc:
+        ap.error(str(exc))
     preferences = load_preferences(args.preferences) if args.preferences is not None else None
     rows, label_rows, hit1, hit3, n = [], [], 0, 0, 0
 
@@ -90,9 +104,7 @@ def main():
         # 1) 场景：能复用就用 CSV，否则现算
         if gid in precomputed:
             scene = precomputed[gid]
-            method = "reused"
-            if isinstance(scene, str):
-                scene = {scene: 1.0}
+            method = "reused" if scene else "global"
         else:
             vote_paths = [os.path.join(gdir, f) for f in names[: args.max_per_group]]
             probs, method = get_scene_probs(vote_paths, method=args.method)
@@ -100,17 +112,17 @@ def main():
 
         label_rows.append({
             "group_id": gid,
-            "scene": max(scene, key=scene.get) if isinstance(scene, dict) else str(scene),
+            "scene": max(scene, key=scene.get, default=UNKNOWN_SCENE),
             "soft_label": ";".join(f"{k}{v:.6f}" for k, v in
-                                   sorted(scene.items(), key=lambda x: -x[1]))
-            if isinstance(scene, dict) else str(scene),
+                                   sorted(scene.items(), key=lambda x: -x[1])),
             "method": method,
+            "scene_schema": SCENE_SCHEMA,
         })
 
         # 2) 特征 + 分数：同一张表，按行对齐，长度不符直接抛错
         df = extract_folder(gdir)
         ensure_same_images(df["image_name"], names)
-        df = attach_scores(df, predict_scores(df, scene, model=model))
+        df = attach_scores(df, predict_scores(df, scene or None, model=model))
         ranked = rank_table(df)
 
         # 3) 模型完成打分后才读取本组真值。
@@ -134,7 +146,8 @@ def main():
         top1 = ranked.iloc[0]
         rows.append({
             "group_id": gid,
-            "scene": "、".join(f"{k}{v:.2f}" for k, v in sorted(scene.items(), key=lambda x: -x[1])[:2]),
+            "scene": "、".join(f"{k}{v:.2f}" for k, v in sorted(scene.items(), key=lambda x: -x[1])[:2])
+            or UNKNOWN_SCENE,
             "top1": top1["image_name"],
             "top1_score": round(float(top1["score"]), 4),
             "gt": gts[0] if gts else "",

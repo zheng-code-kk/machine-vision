@@ -4,7 +4,7 @@ import pandas as pd
 
 from features import extract_folder
 from project_paths import DATA_DIR
-from ranker import load_model, predict_scores, rank_group
+from ranker import SCENES, load_model, predict_scores, rank_group
 from train import build_scene_map
 
 
@@ -21,10 +21,14 @@ def main():
     soft = predict_scores(df, weights, model=model)
     wrapped = predict_scores(df, [weights], model=model)
     secondary_scores = predict_scores(df, secondary, model=model)
+    global_scores = predict_scores(df, None, model=model)
 
     for scores in (hard, soft, wrapped):
         assert scores.shape == (len(df),) and np.isfinite(scores).all()
     assert "megapixels" not in model.feature_names
+    assert model.scene_names == tuple(SCENES)
+    standardized = (df[model.feature_names].to_numpy() - model.mean) / model.std
+    np.testing.assert_allclose(global_scores, standardized @ model.w_global)
     np.testing.assert_array_equal(soft, predict_scores(df.drop(columns="megapixels"), weights, model=model))
     np.testing.assert_allclose(soft, weights[primary] * hard + weights[secondary] * secondary_scores)
     np.testing.assert_allclose(wrapped, soft)

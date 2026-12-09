@@ -5,7 +5,7 @@
     model = load_model()
     scores = predict_scores(features_df, scene_type, model=model)
         features_df : DataFrame，一行为一张图，列名与训练时一致（id 列会被忽略）
-        scene_type  : "风景" 这样的字符串，或 {"风景":0.8,"街拍":0.2} 软标签
+        scene_type  : "森林"、{"森林":0.8,"水面":0.2}，或仅使用全局权重时传 None
         返回        : np.ndarray，长度 = 行数，分数越高越值得选
 
 模型形式：
@@ -106,6 +106,8 @@ class SceneConditionalRanker:
         return arr
 
     def _scene_matrix(self, scene, n: int) -> np.ndarray:
+        if scene is None:
+            return np.zeros((n, len(SCENES)))
         if isinstance(scene, np.ndarray):
             if scene.ndim == 2:
                 return np.vstack([scene_vector(r) for r in scene])
@@ -122,6 +124,7 @@ class SceneConditionalRanker:
 
     # ---------- 训练 ----------
     def fit(self, X, scene, win: Sequence[int], lose: Sequence[int]):
+        self.scene_names = tuple(SCENES)
         self.feature_names = ranking_feature_columns(X.columns) if isinstance(X, pd.DataFrame) else None
         Xm = self._matrix(X)
         n, d = Xm.shape
@@ -202,6 +205,8 @@ class SceneConditionalRanker:
             obj = pickle.load(f)
         if not isinstance(obj, SceneConditionalRanker):
             raise TypeError("不是 SceneConditionalRanker 模型文件")
+        if getattr(obj, "scene_names", None) != tuple(SCENES):
+            raise ValueError(f"{path}的场景定义与当前代码不一致，请运行train.py重新训练。")
         return obj
 
 

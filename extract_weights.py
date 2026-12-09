@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -14,13 +15,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from project_paths import MODEL_PATH, ROOT_DIR
-from ranker import SCENES, SceneConditionalRanker
+from ranker import SceneConditionalRanker
 
-import sys
-import io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Hiragino Sans GB", "Arial Unicode MS", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
 
@@ -33,26 +30,26 @@ def main():
     model = SceneConditionalRanker.load(args.model)
     W = model.effective_weights()          # (场景数, 特征数)
     feats = model.feature_names
+    scenes = model.scene_names
     if W.shape[1] != len(feats):
         raise ValueError("模型特征维度与特征名数量不一致")
 
     Wt = W.T                         # (特征数, 场景数)
     scale = np.abs(W).max() + 1e-9
-    Wn = Wt / scale
 
     fig = plt.figure(figsize=(17, 7.2))
     gs = fig.add_gridspec(1, 2, width_ratios=[1.25, 1.0], wspace=0.32)
 
     ax = fig.add_subplot(gs[0, 0])
-    im = ax.imshow(Wn, cmap="RdBu_r", vmin=-1, vmax=1, aspect="auto")
-    ax.set_xticks(range(len(SCENES)))
-    ax.set_xticklabels(SCENES, fontsize=12)
+    im = ax.imshow(Wt, cmap="RdBu_r", vmin=-scale, vmax=scale, aspect="auto")
+    ax.set_xticks(range(len(scenes)))
+    ax.set_xticklabels(scenes, fontsize=12)
     ax.set_yticks(range(len(feats)))
     ax.set_yticklabels(feats, fontsize=10)
     for i in range(Wt.shape[0]):
         for j in range(Wt.shape[1]):
             ax.text(j, i, f"{Wt[i, j]:.2f}", ha="center", va="center", fontsize=9,
-                    color="white" if abs(Wn[i, j]) > 0.55 else "black")
+                    color="white" if abs(Wt[i, j]) > 0.55 * scale else "black")
     ax.set_title("各场景下的特征权重（标准化后）", fontsize=13, pad=12)
     fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02)
 
@@ -61,8 +58,8 @@ def main():
     ax2 = fig.add_subplot(gs[0, 1])
     height = 0.16
     y = np.arange(len(top_idx))
-    colors = plt.cm.tab10(np.linspace(0, 1, len(SCENES)))
-    for k, s in enumerate(SCENES):
+    colors = plt.cm.tab10(np.linspace(0, 1, len(scenes)))
+    for k, s in enumerate(scenes):
         ax2.barh(y + (k - 2) * height, W[k, top_idx], height=height,
                  label=s, color=colors[k], alpha=0.9)
     ax2.set_yticks(y)
@@ -70,7 +67,7 @@ def main():
     ax2.axvline(0, color="black", lw=0.8)
     ax2.grid(axis="x", alpha=0.25, linestyle="--")
     ax2.set_xlabel("权重", fontsize=11)
-    ax2.set_title("区分度最高的 5 个特征在各场景中的权重", fontsize=13, pad=12)
+    ax2.set_title("区分度最高的5个特征在各场景中的权重", fontsize=13, pad=12)
     ax2.legend(fontsize=9, ncol=1, loc="lower right", framealpha=0.9)
     for sp in ("top", "right"):
         ax2.spines[sp].set_visible(False)
@@ -80,10 +77,12 @@ def main():
     print(f"已保存 {args.out}")
 
     print("\n每个场景最看重的 3 个特征：")
-    for k, s in enumerate(SCENES):
+    for k, s in enumerate(scenes):
         order = np.argsort(-W[k])[:3]
         print(f"  {s}: " + "、".join(f"{feats[i]}({W[k, i]:.2f})" for i in order))
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

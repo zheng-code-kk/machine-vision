@@ -1,14 +1,11 @@
 # evaluate_testA.py
 import os
 import glob
+import sys
 from pathlib import Path
 
 from pipeline import run_pipeline
 from project_paths import MODEL_PATH
-
-import sys
-import io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 def evaluate_testA():
     # 强制指定读取 testA 文件夹
@@ -57,4 +54,6 @@ def evaluate_testA():
         print(f"Top-3 命中率: {top3_correct / total_groups * 100:.2f}%")
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     evaluate_testA()
