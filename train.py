@@ -22,8 +22,6 @@ import pandas as pd
 from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
 from ranker import SCENE_ALIASES, SceneConditionalRanker, canonical_scene, ranking_feature_columns
 
-import io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 def fail(msg: str):
     print(f"[校验失败] {msg}")
@@ -93,12 +91,13 @@ def build_scene_map(labels: pd.DataFrame, scene_col: str) -> dict[str, str | dic
             fail(f"{group_id}存在重复的场景标签行")
         if not main:
             fail(f"{group_id}缺少主场景")
-        if not other:
-            scene_map[group_id] = canonical_scene(main)
-            continue
-        if main not in SCENE_ALIASES or other not in SCENE_ALIASES:
+        if main not in SCENE_ALIASES or (other and other not in SCENE_ALIASES):
             fail(f"{group_id}的主场景或次场景无效：{main}、{other}")
-        main_scene, secondary_scene = SCENE_ALIASES[main], SCENE_ALIASES[other]
+        main_scene = SCENE_ALIASES[main]
+        if not other:
+            scene_map[group_id] = main_scene
+            continue
+        secondary_scene = SCENE_ALIASES[other]
         if main_scene == secondary_scene:
             fail(f"{group_id}的主场景和次场景重复：{main_scene}")
         scene_map[group_id] = {main_scene: 0.7, secondary_scene: 0.3}
@@ -193,6 +192,7 @@ def main():
         f"组: {groups}",
         f"主场景分布（按组）: {primary_labels.map(canonical_scene).value_counts().to_dict()}",
         f"双场景组: {dual_count}/{len(groups)}（主场景0.7，次场景0.3）",
+        f"场景顺序: {list(model.scene_names)}",
         f"特征({len(feature_cols)}): {feature_cols}",
         f"模型: 场景条件化线性排序（Bradley-Terry 损失），l2={args.l2}, lr={args.lr}, "
         f"epochs={args.epochs}, seed={args.seed}",
@@ -215,4 +215,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

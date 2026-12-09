@@ -2,16 +2,18 @@
 
 用法：
     python scene_classifier.py --image-dir testA --out scene_labels_testA.csv
-    python scene_classifier.py --image-dir testA --method heuristic   # 无网络/无 torch 时的兜底
+    python scene_classifier.py --image-dir testA --method global   # 跳过场景识别
 
-输出列：group_id, scene, confidence, soft_label, method, n_images
-    soft_label 形如 "风景0.78;街拍0.15"，下游可以直接当软标签用。
+输出列：group_id, scene, confidence, soft_label, method, n_images, scene_schema
+    soft_label 形如 "森林0.78;水面0.15"，下游可以直接当软标签用。
 
 注意：场景识别是零样本推理，不参与训练，也不看任何人工标签。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import pickle
 
@@ -20,8 +22,8 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 import numpy as np
 import pandas as pd
 
-from features import extract_features, is_image
-from ranker import SCENES, canonical_scene
+from features import is_image
+from ranker import SCENES
 
 PROMPTS = {
     "人像": [
@@ -51,6 +53,11 @@ PROMPTS = {
     ],
 }
 
+SCENE_SCHEMA = hashlib.sha256(
+    json.dumps([(scene, PROMPTS[scene]) for scene in SCENES], ensure_ascii=False).encode("utf-8")
+).hexdigest()
+SCENE_METHODS = ("auto", "clip", "global", "heuristic")  # 保留旧参数heuristic作为global的别名
+UNKNOWN_SCENE = "未知"
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")  # 保留给旧代码引用，实际判定一律走 is_image()
 
 
@@ -127,10 +134,10 @@ class ClipSceneClassifier:
 
 
 _MODEL_CACHE: dict = {}
-_MODEL_FAILED: set = set()  # 加载失败过的模型，之后直接走启发式，不每组重试
+_MODEL_FAILED: set = set()  # 加载失败后直接使用全局权重，避免每组重试
 
 # 单图概率缓存：同一张图（内容没变）不重复推理。
-# 键里带模型名 + 文件修改时间 + 大小，图片或模型一变就自动失效。
+# 场景名称、顺序或提示词变化时，旧概率失效。
 _CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 _CACHE_FILE = os.path.join(_CACHE_DIR, "scene_probs.pkl")
 _PROB_CACHE: dict | None = None
@@ -160,7 +167,7 @@ def _save_cache() -> None:
 
 def _cache_key(model_name: str, path: str):
     st = os.stat(path)
-    return (model_name, os.path.abspath(path), int(st.st_mtime), st.st_size)
+    return (SCENE_SCHEMA, model_name, os.path.abspath(path), st.st_mtime_ns, st.st_size)
 
 
 def get_classifier(model_name: str = "openai/clip-vit-base-patch32", device: str = "cpu"):
@@ -172,58 +179,47 @@ def get_classifier(model_name: str = "openai/clip-vit-base-patch32", device: str
 
 
 def probs_to_scene(probs) -> dict:
-    """概率向量 -> {"人像":0.1,"风景":0.8,...} 软标签字典。"""
-    return {s: float(p) for s, p in zip(SCENES, np.asarray(probs).ravel())}
+    """将概率向量转为场景软标签。空字典表示没有可用的场景信息。"""
+    return {scene: float(prob) for scene, prob in zip(SCENES, np.asarray(probs).ravel()) if prob > 0}
 
 
 def get_scene_probs(paths, method: str = "auto", model_name: str = "openai/clip-vit-base-patch32",
                     device: str = "cpu", use_cache: bool = True):
     """一组图的场景概率，返回 (probs, method)。
 
-    method="auto"：能加载 CLIP 就用 CLIP，失败自动退化为启发式；
-    没装 torch / 没网也不会让整条流水线崩掉。
-    同一张图（路径/时间/大小未变）走缓存，不重复推理。
+    method="auto"时优先使用CLIP，失败后返回全零向量并标记global。
+    图片及场景定义不变时复用缓存。
     """
     paths = list(paths)
     if not paths:
         raise ValueError("get_scene_probs 收到空图片列表")
 
-    if method in ("auto", "clip"):
-        if (model_name, device) in _MODEL_FAILED and method == "auto":
-            method = "heuristic"
-        else:
-            try:
-                # 先查缓存：全部命中时连模型都不必加载（省 600MB 读取和 10 秒）
-                if use_cache:
-                    cache = _load_cache()
-                    keys = [_cache_key(model_name, p) for p in paths]
-                    miss = [i for i, k in enumerate(keys) if k not in cache]
-                    if not miss:
-                        return np.vstack([cache[k] for k in keys]).mean(axis=0), "clip"
-                else:
-                    keys, miss = [], list(range(len(paths)))
+    if method == "clip" or (method == "auto" and (model_name, device) not in _MODEL_FAILED):
+        try:
+            if not use_cache:
+                return get_classifier(model_name, device).image_probs(paths).mean(axis=0), "clip"
 
-                clf = get_classifier(model_name, device)
-                if not use_cache:
-                    return clf.image_probs(paths).mean(axis=0), "clip"
-
-                probs_miss = clf.image_probs([paths[i] for i in miss])
-                for j, i in enumerate(miss):
-                    cache[keys[i]] = probs_miss[j]
+            cache = _load_cache()
+            keys = [_cache_key(model_name, path) for path in paths]
+            missing = [i for i, key in enumerate(keys) if key not in cache]
+            if missing:
+                classifier = get_classifier(model_name, device)
+                probs = classifier.image_probs([paths[i] for i in missing])
+                for i, row in zip(missing, probs):
+                    cache[keys[i]] = row
                 _save_cache()
-                return np.vstack([cache[k] for k in keys]).mean(axis=0), "clip"
-            except Exception as e:
-                _MODEL_FAILED.add((model_name, device))
-                if method == "clip":
-                    raise
-                print(f"[警告] CLIP 不可用（{type(e).__name__}: {e}），改用启发式分类器")
+            return np.vstack([cache[key] for key in keys]).mean(axis=0), "clip"
+        except Exception as exc:
+            _MODEL_FAILED.add((model_name, device))
+            if method == "clip":
+                raise
+            print(f"[警告] CLIP不可用（{type(exc).__name__}: {exc}），使用全局排序权重。")
 
-    probs = np.mean([heuristic_probs(extract_features(p)) for p in paths], axis=0)
-    return probs, "heuristic"
+    return np.zeros(len(SCENES), dtype=np.float64), "global"
 
 
 def classify_folder(image_dir: str, method: str = "auto", max_per_group: int = 6,
-                    use_cache: bool = True) -> pd.DataFrame:
+                    use_cache: bool = True, *, model_name: str = "openai/clip-vit-base-patch32") -> pd.DataFrame:
     """对 image_dir 下每个子文件夹做场景识别，返回带 soft_label 的 DataFrame。"""
     rows = []
     for gid, files in list_groups(image_dir, exclude_gt=True):
@@ -233,39 +229,23 @@ def classify_folder(image_dir: str, method: str = "auto", max_per_group: int = 6
         paths = [os.path.join(image_dir, gid, f) for f in sample]
         if not os.path.isdir(os.path.join(image_dir, gid)):
             paths = [os.path.join(image_dir, f) for f in sample]
-        probs, used = get_scene_probs(paths, method=method, use_cache=use_cache)
-        top = int(np.argmax(probs))
+        probs, used = get_scene_probs(paths, method=method, model_name=model_name, use_cache=use_cache)
+        scene = probs_to_scene(probs)
         rows.append({
             "group_id": gid,
-            "scene": SCENES[top],
-            "confidence": round(float(probs[top]), 4),
+            "scene": max(scene, key=scene.get, default=UNKNOWN_SCENE),
+            "confidence": round(max(scene.values(), default=0.0), 4),
             "soft_label": format_soft(probs),
             "method": used,
             "n_images": len(sample),
+            "scene_schema": SCENE_SCHEMA,
         })
     return pd.DataFrame(rows)
 
 
-def heuristic_probs(feat: dict) -> np.ndarray:
-    skin = feat.get("skin_ratio", 0.0)
-    bright = feat.get("exposure", 0.5)
-    edge = feat.get("edge_density", 0.1)
-    color = feat.get("colorfulness", 0.3)
-    contrast = feat.get("contrast", 0.2)
-
-    scores = np.array([
-        6.0 * skin,
-        2.2 * color + 1.5 * max(0.0, bright - 0.35) + 1.0 * (1.0 - edge),
-        3.2 * edge + 0.9 * (1.0 - color) + 0.6 * contrast,
-        2.0 * edge + 1.0 * skin + 0.5 * contrast,
-        5.0 * max(0.0, 0.35 - bright),
-    ], dtype=np.float64)
-    scores = scores / (scores.std() + 1e-6)
-    exp = np.exp(scores * 1.4 - 1.4 * scores.max())
-    return exp / exp.sum()
-
-
 def format_soft(probs: np.ndarray, thr: float = 0.10) -> str:
+    if not np.any(probs > 0):
+        return ""
     order = np.argsort(-probs)
     parts = [f"{SCENES[i]}{probs[i]:.2f}" for i in order if probs[i] >= thr]
     return ";".join(parts) if parts else f"{SCENES[order[0]]}{probs[order[0]]:.2f}"
@@ -276,40 +256,19 @@ def main():
     ap.add_argument("--image-dir", required=True)
     ap.add_argument("--out", default="scene_labels.csv")
     ap.add_argument("--model", default="openai/clip-vit-base-patch32")
-    ap.add_argument("--method", choices=["auto", "clip", "heuristic"], default="auto")
+    ap.add_argument("--method", choices=SCENE_METHODS, default="auto")
     ap.add_argument("--max-per-group", type=int, default=6, help="每组最多取几张图投票，控制耗时")
     ap.add_argument("--no-cache", action="store_true", help="忽略单图概率缓存，强制重新推理")
     args = ap.parse_args()
 
-    groups = list_groups(args.image_dir, exclude_gt=True)
-
-    rows = []
-    for gid, files in groups:
-        if not files:
-            continue
-        sample = files[: args.max_per_group]
-        gdir = os.path.join(args.image_dir, gid)
-        if not os.path.isdir(gdir):
-            gdir = args.image_dir
-        paths = [os.path.join(gdir, f) for f in sample]
-        probs, used = get_scene_probs(paths, method=args.method, model_name=args.model,
-                                      use_cache=not args.no_cache)
-
-        top = int(np.argmax(probs))
-        rows.append({
-            "group_id": gid,
-            "scene": SCENES[top],
-            "confidence": round(float(probs[top]), 4),
-            "soft_label": format_soft(probs),
-            "method": used,
-            "n_images": len(sample),
-        })
-        print(f"{gid}: {SCENES[top]} {probs[top]:.2f}  ({format_soft(probs)})  [{used}]")
-
-    df = pd.DataFrame(rows)
+    df = classify_folder(args.image_dir, method=args.method, max_per_group=args.max_per_group,
+                         use_cache=not args.no_cache, model_name=args.model)
+    for row in df.itertuples():
+        print(f"{row.group_id}: {row.scene} {row.confidence:.2f}  ({row.soft_label})  [{row.method}]")
     df.to_csv(args.out, index=False, encoding="utf-8-sig")
     print(f"\n{len(df)} 组 -> {args.out}")
-    print(df["scene"].value_counts().to_string())
+    if not df.empty:
+        print(df["scene"].value_counts().to_string())
 
 
 if __name__ == "__main__":

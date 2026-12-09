@@ -22,7 +22,7 @@
 
 `train_pairs.csv`：`group_id, winner, loser, label`，winner 填 GT 的文件名，label 恒为 1。
 
-`train_scene_labels.csv`：`group_id,scene,secondary_scene`。场景可选人像、风景、建筑、街拍、弱光。有次场景时按主场景0.7、次场景0.3训练，次场景留空时主场景权重为1.0。
+`train_scene_labels.csv`：`group_id,scene,secondary_scene`。场景可选人像、水面、建筑、物体、森林。有次场景时按主场景0.7、次场景0.3训练，次场景留空时主场景权重为1.0。
 
 三份凑齐后执行：
 
@@ -39,25 +39,24 @@ python extract_weights.py --model rank_model.pkl --out feature_weights.png
 ## 三、C 的调用方式
 
 ```python
-from scene_classifier import ClipSceneClassifier
+from scene_classifier import get_scene_probs, probs_to_scene
 from features import extract_folder
 from ranker import load_model, predict_scores
 
-clf = ClipSceneClassifier()
-scene = dict(zip(["人像", "风景", "建筑", "街拍", "弱光"],
-                 clf.image_probs(paths).mean(axis=0)))   # 组级软标签
+probs, method = get_scene_probs(paths)
+scene = probs_to_scene(probs) or None
 
 feats = extract_folder(group_dir)
 scores = predict_scores(feats, scene, model=load_model("rank_model.pkl"))
 ```
 
-`scene` 直接传软标签 dict 即可，模型内部按概率加权，不需要 argmax。
+`scene`可传组级软标签；CLIP不可用时传`None`，使用全局排序权重。模型记录场景顺序，加载旧权重时会提示重新训练。
 
 ## 四、目前跑出来的东西
 
-**真实训练集**包含15组、88张图和73条组内偏好对，6组有主次场景。移除`megapixels`后，留一组交叉验证的组内成对准确率均值为84.89%，组间标准差为24.06个百分点，Top-1为10/15。
+**真实训练集**包含15组、88张图和73条组内偏好对，9组有主次场景。用新版场景定义和10项特征重训后，留一组交叉验证的组内成对准确率均值为80.72%，Top-1为8/15。
 
-**留出验证集**由A04、A11、A17、A18和A20组成。使用启发式场景识别评测时，Top-1和Top-3均为2/5。训练集交叉验证使用人工场景标签，这组留出结果使用自动场景识别。
+**留出验证集**由A04、A11、A17、A18和A20组成。CLIP场景识别和全局排序的Top-1与Top-3均为2/5。训练组的留一交叉验证使用人工场景标签。
 
 ## 五、报告可直接引用的三段
 
@@ -73,6 +72,6 @@ scores = predict_scores(feats, scene, model=load_model("rank_model.pkl"))
 
 - `torch 2.15.0+cpu`、`transformers 5.26.0`。transformers 5.x 的 `get_image_features` 返回的是 `BaseModelOutputWithPooling` 而不是张量，代码里已做兼容（`_as_tensor`），换版本不会再炸。
 - CLIP 权重约 600 MB，走 `HF_ENDPOINT=https://hf-mirror.com`，已缓存在本机 `~/.cache/huggingface`。
-- 没网或没装 torch 时 `--method heuristic` 会自动兜底，输出里 `method` 列会标 `heuristic`，流水线不会断。
+- CLIP不可用时，选片流程使用全局排序权重，`method`记录为`global`。也可以显式指定`--method global`。
 - 安装命令（清华源没有 cp313 的 torch，用阿里云源）：
   `pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple`
