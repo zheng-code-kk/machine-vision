@@ -7,6 +7,10 @@ from pathlib import Path
 from pipeline import run_pipeline
 from project_paths import MODEL_PATH
 
+import sys
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+
 def evaluate_5_groups():
     # 寻找划分清单
     manifest_path = Path("data/split_manifest.csv")

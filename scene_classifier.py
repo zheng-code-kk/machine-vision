@@ -26,30 +26,28 @@ from ranker import SCENES, canonical_scene
 PROMPTS = {
     "人像": [
         "a close-up portrait of a person's face",
-        "a photo of one person posing, upper body visible",
-        "a photo of a group of people standing together",
-        "a photo of a person wearing clothes in front of the camera",
+        "a photo of one person posing",
+        "a photo of people standing together",
     ],
-    "风景": [
-        "a wide landscape photo of sky, water and trees",
-        "a photo of mountains, a lake, a forest or flowers",
-        "a photo of a seascape with a boat on the water",
-        "an outdoor nature scene with no people",
+    "水面": [
+        "a wide landscape photo of water, lake or sea",
+        "a photo of a boat or ship on the water",
+        "a reflection of the sky on the water",
     ],
     "建筑": [
-        "a photo of a building facade with windows and walls",
+        "a photo of a building facade with windows",
         "a photo of a temple, dome or monument",
-        "a photo of a bridge or a modern city building",
+        "a photo of a modern city building",
     ],
-    "街拍": [
-        "street photography of pedestrians walking on a city street",
-        "a photo of a busy road with cars and shops",
-        "a candid urban snapshot taken on the sidewalk",
+    "物体": [
+        "a close-up photo of an object, like a plane or car",
+        "a still life photo of a specific item",
+        "a photo of a machine or vehicle",
     ],
-    "弱光": [
-        "a photo taken at night, very dark with few lights",
-        "a dim indoor photo with heavy shadows",
-        "a night scene lit only by artificial lights",
+    "森林": [
+        "a photo of trees, a forest or woods",
+        "an outdoor nature scene with lots of leaves",
+        "a photo of a grassy field or path in nature",
     ],
 }
 

@@ -16,6 +16,10 @@ import numpy as np
 from project_paths import MODEL_PATH, ROOT_DIR
 from ranker import SCENES, SceneConditionalRanker
 
+import sys
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 

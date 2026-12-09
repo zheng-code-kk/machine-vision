@@ -22,6 +22,8 @@ import pandas as pd
 from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
 from ranker import ID_COLUMNS, SCENE_ALIASES, SceneConditionalRanker, canonical_scene
 
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 def fail(msg: str):
     print(f"[校验失败] {msg}")
@@ -152,9 +154,9 @@ def main():
     ap.add_argument("--winner-col", default="winner")
     ap.add_argument("--loser-col", default="loser")
     ap.add_argument("--scene-col", default="scene")
-    ap.add_argument("--l2", type=float, default=0.30)
+    ap.add_argument("--l2", type=float, default=1.0)
     ap.add_argument("--lr", type=float, default=0.05)
-    ap.add_argument("--epochs", type=int, default=800)
+    ap.add_argument("--epochs", type=int, default=200)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--allow-val", action="store_true", help="仅调试用，允许把 val 组混进训练")
     args = ap.parse_args()

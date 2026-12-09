@@ -6,6 +6,10 @@ from pathlib import Path
 from pipeline import run_pipeline
 from project_paths import MODEL_PATH
 
+import sys
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+
 def evaluate_testA():
     # 强制指定读取 testA 文件夹
     val_dir = Path("testA")

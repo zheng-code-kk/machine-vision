@@ -24,14 +24,19 @@ import pandas as pd
 
 from project_paths import MODEL_PATH
 
-SCENES: List[str] = ["人像", "风景", "建筑", "街拍", "弱光"]
+SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
 
 SCENE_ALIASES: Dict[str, str] = {
+    # 人像类
     "人像": "人像", "人物": "人像", "肖像": "人像", "portrait": "人像", "people": "人像", "person": "人像",
-    "风景": "风景", "风光": "风景", "自然": "风景", "landscape": "风景", "scenery": "风景", "nature": "风景",
+    # 水面类
+    "水面": "水面", "水景": "水面", "湖泊": "水面", "大海": "水面", "water": "水面", "lake": "水面", "sea": "水面", "boat": "水面",
+    # 建筑类
     "建筑": "建筑", "architecture": "建筑", "building": "建筑",
-    "街拍": "街拍", "街道": "街拍", "street": "街拍",
-    "弱光": "弱光", "夜景": "弱光", "夜晚": "弱光", "lowlight": "弱光", "low_light": "弱光", "night": "弱光",
+    # 物体类
+    "物体": "物体", "静物": "物体", "特写": "物体", "object": "物体", "thing": "物体",
+    # 森林类
+    "森林": "森林", "树林": "森林", "自然": "森林", "风景": "森林", "forest": "森林", "nature": "森林", "landscape": "森林",
 }
 
 ID_COLUMNS = {"group_id", "image_name", "id", "path", "filename", "scene", "label"}
