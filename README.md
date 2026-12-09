@@ -25,7 +25,7 @@ pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple
 ```
 
 CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_ENDPOINT`），首次运行约 600 MB。
-没有网络或没装 torch 时会自动退化为启发式分类器，`method` 列会标明来源，流程不会断。
+CLIP不可用时只使用全局排序权重，`method`记录为`global`。可以用`--method global`显式跳过场景识别。
 
 ## 快速开始
 
@@ -61,7 +61,7 @@ python evaluate_val.py
 
 `train_pairs.csv`：`group_id, winner, loser, label`，winner 是 GT，label 恒为 1。
 
-`train_scene_labels.csv`：`group_id,scene,secondary_scene`。主场景和可选次场景均可选人像、风景、建筑、街拍或弱光（训练时支持英文同义词）。有次场景时主次权重分别为0.7和0.3，留空或使用旧版单场景表时主场景权重为1.0。
+`train_scene_labels.csv`：`group_id,scene,secondary_scene`。主场景和可选次场景均可选人像、水面、建筑、物体或森林。有次场景时主次权重分别为0.7和0.3，留空或使用单场景表时主场景权重为1.0。
 
 ### A → C：一个函数
 
@@ -71,12 +71,14 @@ from ranker import load_model, predict_scores
 model = load_model()
 scores = predict_scores(features_df, scene_type, model=model)
 # features_df: 一行一张图，列名与训练一致，id 列自动忽略
-# scene_type : "风景" 或 {"风景": 0.8, "街拍": 0.2}（软标签直接传）
+# scene_type : "森林"、{"森林": 0.8, "水面": 0.2}，或 None（只用全局权重）
 # 返回       : np.ndarray，分数越高越值得选
 ```
 
 C 的流水线里顺序是：`scene_classifier` 出场景 → B 的特征 → `predict_scores` 打分。
 **测试时必须让模型自己猜场景，不能读 `train_scene_labels.csv`**，否则失去意义。
+
+权重文件记录场景及其顺序，旧权重需要运行`python train.py`重新生成。用`--labels`复用旧版程序生成的场景CSV时，也需用新版场景定义重算。
 
 ## 模型说明
 
@@ -98,7 +100,7 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 ## 已知限制
 
-- 五类场景与测试集实际内容不完全匹配：A04 是螺旋桨飞机、A08 是帆船，这类“物体特写”没有对应类别，容易被判成弱光或人像。置信度普遍偏低（0.3~0.4），下游可据此判定低置信组。
+- 场景概率取决于当前CLIP提示词。可用`--method global`对照全局排序结果，检验场景信息对选片的影响。
 - `openai/clip-vit-base-patch32` 在 CPU 上对 140 张图做推理约 1 分钟，可接受；换 ViT-L/14 精度更高但模型 1.7 GB，答辩机器不一定吃得下。
 - 训练集只有15组、73个偏好对，报告里建议同时列出评测组数和命中组数。
 
