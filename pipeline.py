@@ -1,66 +1,82 @@
 # pipeline.py
-"""选片主流程：识别场景 -> 提取特征 -> 打分 -> 排序 -> 生成理由。
-
-修复要点（原来这段有两个坑）：
-1. 图片枚举用 glob("*.png") + glob("*.jpg")，漏掉 .JPG/.jpeg 等，
-   而特征表由 extract_folder 用另一套规则生成，两边数量不一致；
-2. 再把 scores[idx] 按列表下标贴回文件名，于是分数整体错位、程序还不报错。
-
-现在：枚举统一走 features.list_images（大小写无关），分数按行贴回同一张特征表，
-对齐前强校验长度与文件集合，不一致直接抛异常。
-"""
 import os
+import glob
 from pathlib import Path
+import pandas as pd
 
-from features import (attach_scores, ensure_same_images, extract_folder,
-                      list_images, rank_table)
+# 1. 导入模块
+from scene_classifier import ClipSceneClassifier
+from features import extract_folder
 from project_paths import MODEL_PATH
 from ranker import load_model, predict_scores
-from scene_classifier import UNKNOWN_SCENE, get_scene_probs, probs_to_scene
+from explanation import generate_explanation
 
+# 全局缓存模型，避免每次跑一组图都要重新加载大模型
+_GLOBAL_CLF = None
+_GLOBAL_MODEL = None
 
-def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, method: str = "auto"):
-    group_folder_path = str(group_folder_path)
+def get_models():
+    global _GLOBAL_CLF, _GLOBAL_MODEL
+    if _GLOBAL_CLF is None:
+        print("正在加载 CLIP 模型（全局只加载一次）...")
+        _GLOBAL_CLF = ClipSceneClassifier()
+    if _GLOBAL_MODEL is None:
+        print(f"正在加载排序模型：{MODEL_PATH}...")
+        _GLOBAL_MODEL = load_model(MODEL_PATH)
+    return _GLOBAL_CLF, _GLOBAL_MODEL
 
-    # 1. 候选图：统一枚举（大小写无关）。GT.jpg 与原有评测口径保持一致，仍参与排序
-    image_names = list_images(group_folder_path)
-    if not image_names:
+def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH):
+    # 获取所有图片路径
+    image_paths = sorted(glob.glob(os.path.join(group_folder_path, "*.png")) + 
+                         glob.glob(os.path.join(group_folder_path, "*.jpg")))
+    if not image_paths:
         return {"error": "文件夹中没有图片"}
     if not Path(model_path).is_file():
         return {"error": f"找不到排序模型：{model_path}。请先运行train.py。"}
-    try:
-        model = load_model(model_path)
-    except ValueError as exc:
-        return {"error": str(exc)}
 
-    # 2. 场景识别：CLIP 单例，整轮只加载一次
-    vote_paths = [os.path.join(group_folder_path, f) for f in image_names[:6]]
-    probs, used_method = get_scene_probs(vote_paths, method=method)
-    scene_dict = probs_to_scene(probs)
-    top_scene = max(scene_dict, key=scene_dict.get, default=UNKNOWN_SCENE)
+    # 获取全局模型
+    clf, model = get_models()
 
-    # 3. 特征：一次遍历出全部图的特征，后面全以这张表为准
-    feats = extract_folder(group_folder_path)
-    ensure_same_images(feats["image_name"], image_names)
+    # 2. 自动识别场景
+    scene_names = ["人像", "水面", "建筑", "物体", "森林"]
+    # 计算组级别软标签：对每张图的概率求平均
+    probs = clf.image_probs(image_paths).mean(axis=0)
+    scene_dict = dict(zip(scene_names, probs))
+    
+    # 找出概率最高的那个场景，用于界面展示和生成理由
+    top_scene = max(scene_dict, key=scene_dict.get)
 
-    # 4. 打分：按行贴回同一张表，长度不符会在这里抛错
-    feats = attach_scores(feats, predict_scores(feats, scene_dict or None, model=model))
-    ranked = rank_table(feats)
+    # 3. 提取特征
+    feats = extract_folder(group_folder_path) 
 
-    # 5. 结果：图片路径由表里的 image_name 拼出，名字和分数永远同源
-    results = [{"image_path": os.path.join(group_folder_path, r["image_name"]),
-                "image_name": r["image_name"],
-                "score": float(r["score"])} for _, r in ranked.iterrows()]
+    # 4. 打分排序
+    scores = predict_scores(feats, scene_dict, model=model)
 
-    from explanation import generate_explanation
-    explanation = generate_explanation(top_scene if scene_dict else None, results, results[0]["image_path"])
+    # 为了排序，我们建个临时列表
+    results = []
+    for idx, img_path in enumerate(image_paths):
+        results.append({
+            "image_path": img_path,
+            "score": float(scores[idx])
+        })
+        
+    # --- 修复：定义缺失的变量 ---
+    # 按分数降序排列
+    results.sort(key=lambda x: x["score"], reverse=True)
+    
+    # 获取最高分图片和前三名
+    best_image_path = results[0]["image_path"]
+    top3_images = [res["image_path"] for res in results[:3]]
+
+    # 5. 生成理由
+    # 把 feats 传进去，实现多样化解释
+    explanation = generate_explanation(top_scene, results, best_image_path, feats_df=feats)
 
     return {
         "scene": top_scene,
         "scene_probs": scene_dict,
-        "scene_method": used_method,
-        "best_image": results[0]["image_path"],
-        "top3": [r["image_path"] for r in results[:3]],
+        "best_image": best_image_path,
+        "top3": top3_images,
         "explanation": explanation,
-        "raw_scores": results,
+        "raw_scores": results
     }
