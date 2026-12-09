@@ -24,6 +24,8 @@ def main():
 
     for scores in (hard, soft, wrapped):
         assert scores.shape == (len(df),) and np.isfinite(scores).all()
+    assert "megapixels" not in model.feature_names
+    np.testing.assert_array_equal(soft, predict_scores(df.drop(columns="megapixels"), weights, model=model))
     np.testing.assert_allclose(soft, weights[primary] * hard + weights[secondary] * secondary_scores)
     np.testing.assert_allclose(wrapped, soft)
     assert not np.allclose(hard, soft), "软标签没有起作用"

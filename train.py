@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
-from ranker import ID_COLUMNS, SCENE_ALIASES, SceneConditionalRanker, canonical_scene
+from ranker import SCENE_ALIASES, SceneConditionalRanker, canonical_scene, ranking_feature_columns
 
 import io
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -44,7 +44,7 @@ def load_tables(args):
     if "group_id" not in labels.columns or args.scene_col not in labels.columns:
         fail(f"场景标签表缺少列 group_id / {args.scene_col}，实际列：{list(labels.columns)}")
 
-    feature_cols = [c for c in feats.columns if c not in ID_COLUMNS]
+    feature_cols = ranking_feature_columns(feats.columns)
     if not feature_cols:
         fail("特征表里没有数值特征列")
 
