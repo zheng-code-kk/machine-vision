@@ -25,6 +25,9 @@ import pandas as pd
 from project_paths import MODEL_PATH
 
 SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
+CLIP_RANKING_INPUTS = {
+    "clip", "clip_full", "clip_composition", "clip_edge_clutter", "clip_motion_blur", "clip_tilt", "clip_motion_tilt"
+}
 
 SCENE_ALIASES: Dict[str, str] = {
     # 人像类

@@ -13,6 +13,7 @@
 | `scene_classifier.py` | CLIP 零样本场景识别 + 组级投票，输出软标签 |
 | `ranker.py` | 场景条件化排序模型，对外提供 `predict_scores` |
 | `train.py` | 一键训练，产出 `rank_model.pkl` 与训练日志 |
+| `clip_ranker.py` | 期末候选排序模型，支持A集按拍摄组交叉验证和全量重训 |
 | `extract_weights.py` | 分场景特征权重图 `feature_weights.png` |
 | `eval_testA.py` | 在测试集 A（20 组带 GT）上自检 Top-1 / Top-3 |
 | `test_contract.py` | 用真实训练照片和正式模型检查排序接口 |
@@ -29,6 +30,18 @@ CLIP不可用时只使用全局排序权重，`method`记录为`global`。可以
 
 ## 快速开始
 
+### B集选片
+
+仓库已附使用A集全部20组训练的组合模型。基础分为CLIP排序分与全图清晰度各占50%，拖影和倾斜分别在具备可靠依据时触发扣分，合计最多扣5%。
+
+```bash
+python app.py --model rank_model_clip_motion_tilt_all_groups.pkl
+```
+
+将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。A集留一组交叉验证结果为Top-1 12/20、Top-3 18/20。[逐组验证明细](results/leave_one_group_out_motion_tilt.csv)
+
+### 历史15＋5对照
+
 默认路径以仓库根目录为准。B将数据写入`data/`，A读取同目录的三份训练表并生成`rank_model.pkl`，C读取该模型和`data/val_groups/`进行评测。
 
 ```bash
@@ -44,7 +57,82 @@ python test_contract.py
 python evaluate_val.py
 ```
 
-需要从另一批原图生成训练表时，用`python run_b.py /path/to/testA /path/to/new-data`划分，再填写该批训练组的场景标注。
+### 按候选原图的选片清单训练和验证
+
+仓库自带的训练表和模型来自旧版`GT.jpg`数据。迁移时使用下列命令生成一套新的训练表和模型。
+
+原图清单包含`group_id,preferred_image`两列，每组一行。例如`A01,07.png`表示选中这组的`07.png`。文件名须对应候选原图。统一导出会跳过旧版`GT.*`副本，并把选中图记录为导出后的文件名。
+
+若沿用同一批20组及相同的划分种子，可复用已有场景标签：
+
+```bash
+python run_b.py /path/to/original-groups data-preferences --preferences /path/to/preferences.csv
+python train.py --features data-preferences/train_features.csv \
+                --pairs data-preferences/train_pairs.csv \
+                --labels data/train_scene_labels.csv \
+                --out-model data-preferences/rank_model.pkl --log data-preferences/train_log.txt
+python evaluate_val.py --data-dir data-preferences
+```
+
+新数据目录的验证默认读取`prepared/preferences.csv`和同目录下的`rank_model.pkl`。也可通过`--preferences`和`--model`指定路径。
+
+随`testA`发布的说明将`GT.jpg`标为最终选中的照片，编号PNG为同组的其他候选。只有这套数据时，可使用`--testa-gt`导入。整组采用统一JPEG编码和约3.69万像素的预算，保持宽高比，选中项写入独立清单。此前已经形成的导出痕迹可能仍留在像素里。
+
+```bash
+python run_b.py /path/to/testA data-preferences --testa-gt
+```
+
+### CLIP和主体清晰度候选模型
+
+先统一导出`testA`，再复用现有CLIP权重训练成对排序。候选模型把47.5%分给CLIP、37.5%分给全图清晰度、10%分给主体清晰度，主体完整度的扣分上限为5%。组内至少两张图定位到可比较的主体时才启用主体清晰度。对主体定位不可靠的照片，这10%归回全图清晰度。
+
+`--cross-validate`使用`prepared/groups`中的全部20组。每轮留出一个完整拍摄组，从其余19组构建偏好对并训练。每组得到一次独立于该轮训练的预测，结果写入`leave_one_group_out.csv`。汇总结束后会用全部20组生成供B使用的模型。
+
+```bash
+python prepare_candidates.py /path/to/testA data-preferences/prepared --testa-gt
+python clip_ranker.py --data-dir data-preferences --cross-validate
+python app.py --model data-preferences/rank_model_clip_subject_all_groups.pkl
+```
+
+已经有`prepared`目录时可从第二条命令开始。报告A的结果时使用交叉验证明细。网页输入已经统一导出的目录时，用`--prepared`启动，直接读取导出图像。原始候选图在内存中统一到训练使用的规格，推荐结果指向原始文件。
+
+也可以用`--full-sharpness`评测和训练CLIP＋全图清晰度对照版。两项都按组标准化，各占50%。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --full-sharpness
+python app.py --model data-preferences/rank_model_clip_full_all_groups.pkl
+```
+
+可用`--composition`做构图对照实验。CLIP和全图清晰度各占47.5%，主体外接框占比和最窄边距各占2.5%。两项分别在主体占比达到25%、最窄边距达到5%时获得满分。同组至少两张主体定位可靠时才启用构图项，整组定位不足时回退到50/50。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --composition
+```
+
+`--edge-clutter`可单独评测边缘干扰。CLIP和全图清晰度各占47.5%，画框边缘局部突兀的色差最多扣5%。检测到的主体占据边缘色块时，该色块从扣分计算中排除。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --edge-clutter
+```
+
+`--motion-blur`可单独评测主体运动拖影。检测要求前景定位可靠，主体内部至少三个方向有足够边缘。方向性拖影最多扣5%，触发时CLIP和全图清晰度各占47.5%。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --motion-blur
+```
+
+`--tilt`可单独评测画面倾斜。先查找画面中足够长的近水平或近垂直参照线。倾斜绝对值超过3°才开始扣分，最多扣5%。缺少一致参照线时沿用基础评分。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --tilt
+```
+
+`--motion-tilt`把这两项扣分合到同一份模型。主体定位可靠且主体内至少三个方向有足够边缘时，才判断拖影。画面有一致的长参照线且估计角度超过3°时，才对倾斜扣分。两项各自触发，合计最多扣5%，均未触发时按50/50基础分排序。
+
+```bash
+python clip_ranker.py --data-dir data-preferences --cross-validate --motion-tilt
+python app.py --model data-preferences/rank_model_clip_motion_tilt_all_groups.pkl
+```
 
 ## 接口契约
 
@@ -80,7 +168,7 @@ C 的流水线里顺序是：`scene_classifier` 出场景 → B 的特征 → `p
 
 权重文件记录场景及其顺序，旧权重需要运行`python train.py`重新生成。用`--labels`复用旧版程序生成的场景CSV时，也需用新版场景定义重算。
 
-## 模型说明
+## 历史场景条件排序模型
 
 得分函数：
 
@@ -92,17 +180,17 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 训练集有15组真实照片、88张图和73个组内偏好对，采用带L2正则的线性模型控制过拟合。
 
-## 红线
+## 评测口径
 
-- 训练使用`data/split_manifest.csv`中标为`train`的15组，另5组留作验证。
-- 场景识别是零样本推理，不参与训练，不看任何人工标签。
-- 测试集 A 只用于自检，不能反向调参。
+- CLIP候选模型用A集20组的留一组交叉验证结果报告成绩。每轮的特征标准化和排序权重由该轮19个训练组拟合。
+- 全20组重训得到提交模型，用于B集推理。B集照片按原分组送入模型，结果保留原文件名。
+- 历史手工特征模型的15＋5划分由`data/split_manifest.csv`记录。
 
 ## 已知限制
 
 - 场景概率取决于当前CLIP提示词。可用`--method global`对照全局排序结果，检验场景信息对选片的影响。
 - `openai/clip-vit-base-patch32` 在 CPU 上对 140 张图做推理约 1 分钟，可接受；换 ViT-L/14 精度更高但模型 1.7 GB，答辩机器不一定吃得下。
-- 训练集只有15组、73个偏好对，报告里建议同时列出评测组数和命中组数。
+- A集只有20个拍摄组，报告同时列出命中组数和总组数。
 
 ## 交付物
 

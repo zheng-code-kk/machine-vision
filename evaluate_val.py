@@ -1,77 +1,81 @@
-# evaluate_val.py
-import os
-import glob
-import sys
-import pandas as pd
+"""按划分清单评测留出组，支持独立的选中图清单。"""
+
+from __future__ import annotations
+
+import argparse
 from pathlib import Path
 
+import pandas as pd
+
+from features import find_gt, list_images
 from pipeline import run_pipeline
-from project_paths import MODEL_PATH
+from prepare_candidates import load_preferences, preferred_candidate
+from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
 
-def evaluate_5_groups():
-    # 寻找划分清单
-    manifest_path = Path("data/split_manifest.csv")
-    if not manifest_path.exists():
-        print("找不到 data/split_manifest.csv，请先运行 B 的 split_dataset.py")
-        return
 
-    manifest = pd.read_csv(manifest_path)
-    val_groups = manifest[manifest["split"] == "val"]["group_id"].tolist()
+def evaluate_5_groups(
+    data_dir: Path = DATA_DIR,
+    model_path: Path | None = None,
+    preferences_path: Path | None = None,
+) -> None:
+    manifest = pd.read_csv(data_dir / "split_manifest.csv", dtype=str, keep_default_na=False)
+    val_groups = manifest.loc[manifest["split"] == "val", "group_id"].tolist()
+    if not val_groups or len(set(val_groups)) != len(val_groups) or "" in val_groups:
+        raise ValueError("划分清单必须包含非空且不重复的验证组。")
 
-    if not val_groups:
-        print("在 split_manifest.csv 中没有找到 split 为 val 的组。")
-        return
+    exported_preferences = data_dir / "prepared" / "preferences.csv"
+    prepared = exported_preferences.is_file()
+    if preferences_path is None and prepared:
+        preferences_path = exported_preferences
+    preferences = load_preferences(preferences_path) if preferences_path is not None else None
+    if model_path is None:
+        model_path = data_dir / "rank_model.pkl" if preferences is not None else MODEL_PATH
+    if not model_path.is_file():
+        raise FileNotFoundError(f"找不到排序模型：{model_path}")
 
-    # 确认这 5 组图片所在的文件夹（B 可能在 data/val_groups 或者根目录的 val_groups）
-    # 这里我们假设 B 建了 data/val_groups
-    val_dir = Path("data/val_groups")
-    if not val_dir.exists():
-        # 兜底，如果直接放在根目录
-        val_dir = Path("val_groups")
-        if not val_dir.exists():
-            print(f"找不到验证集文件夹：{val_dir}。请确认图片位置。")
-            return
+    val_dir = data_dir / "val_groups"
+    if not val_dir.exists() and data_dir.resolve() == DATA_DIR.resolve():
+        val_dir = ROOT_DIR / "val_groups"
 
-    total_groups = 0
-    top1_correct = 0
-    top3_correct = 0
-
-    print(f"=== 开始评测 5 组内部验证集 ===")
-    print(f"验证组: {val_groups}")
-
+    groups = []
     for group_id in val_groups:
-        group_path = str(val_dir / group_id)
-        if not os.path.exists(group_path):
-            print(f"找不到文件夹: {group_path}")
-            continue
+        group_dir = val_dir / group_id
+        names = list_images(str(group_dir))
+        if preferences is None:
+            gts = find_gt(names)
+            if len(gts) != 1:
+                raise ValueError(f"{group_id}应有一张旧版GT图片，或使用--preferences指定选中图清单。")
+            preferred = gts[0]
+        else:
+            preferred = preferred_candidate(group_id, names, preferences)
+        groups.append((group_dir, preferred))
 
-        total_groups += 1
-        result = run_pipeline(group_path, model_path=MODEL_PATH)
-        
+    top1_correct = top3_correct = 0
+    print(f"验证组：{val_groups}")
+    for group_dir, preferred in groups:
+        result = run_pipeline(str(group_dir), model_path=model_path, prepared=prepared)
         if "error" in result:
-            print(f"跑挂了: {group_path}")
-            continue
-            
-        best_image = result["best_image"]
-        top3 = result["top3"]
-        
-        gt_path = os.path.join(group_path, "GT.jpg")
-        if not os.path.exists(gt_path):
-            gt_path = os.path.join(group_path, "GT.png")
-            
-        if os.path.abspath(best_image) == os.path.abspath(gt_path):
-            top1_correct += 1
-            
-        if any(os.path.abspath(img) == os.path.abspath(gt_path) for img in top3):
-            top3_correct += 1
-            
-    print(f"\n=== 5组验证集评测结果 ===")
-    print(f"有效组数: {total_groups}")
-    if total_groups > 0:
-        print(f"Top-1 准确率: {top1_correct / total_groups * 100:.2f}%")
-        print(f"Top-3 命中率: {top3_correct / total_groups * 100:.2f}%")
+            raise ValueError(f"{group_dir.name}评测失败：{result['error']}")
+        top1_correct += Path(result["best_image"]).name == preferred
+        top3_correct += any(Path(image).name == preferred for image in result["top3"])
+
+    total = len(groups)
+    print(f"有效组数：{total}")
+    print(f"Top-1准确率：{top1_correct}/{total}（{top1_correct / total:.2%}）")
+    print(f"Top-3命中率：{top3_correct}/{total}（{top3_correct / total:.2%}）")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="含划分清单和验证候选组的数据目录")
+    parser.add_argument("--model", type=Path, help="排序模型路径")
+    parser.add_argument("--preferences", type=Path, help="选中图清单，默认读取统一导出生成的清单")
+    args = parser.parse_args()
+    try:
+        evaluate_5_groups(args.data_dir, args.model, args.preferences)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
 
 if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    evaluate_5_groups()
+    main()

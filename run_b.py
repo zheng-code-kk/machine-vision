@@ -24,21 +24,27 @@ def main() -> None:
     parser.add_argument("output", nargs="?", type=Path, default=DATA_DIR, help="数据输出目录，默认是仓库下的data")
     parser.add_argument("--seed", type=int, default=2026, help="固定划分随机种子")
     parser.add_argument("--copy-mode", choices=("copy", "symlink"), default="copy")
-    parser.add_argument("--preferences", type=Path,
-                        help="原图选择清单（group_id,preferred_image），启用统一导出并写入新目录")
+    source_labels = parser.add_mutually_exclusive_group()
+    source_labels.add_argument("--preferences", type=Path,
+                               help="使用原图选择清单（group_id,preferred_image）并统一导出")
+    source_labels.add_argument("--testa-gt", action="store_true",
+                               help="按testA说明保留每组GT作为选中候选，统一像素量和编码")
     args = parser.parse_args()
 
     here = ROOT_DIR
     py = sys.executable
     source = args.source
     preferences = []
-    if args.preferences is not None:
+    if args.preferences is not None or args.testa_gt:
         if args.output.exists():
             parser.error("统一导出需要一个新的输出目录，请指定output。")
         if len(visible_group_dirs(source)) != 20:
             parser.error("原图目录必须包含20个组文件夹。")
         prepared = args.output / "prepared"
-        prepare_candidates(source, args.preferences, prepared)
+        try:
+            prepare_candidates(source, args.preferences, prepared)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
         source = prepared / "groups"
         preferences = ["--preferences", str(prepared / "preferences.csv")]
     run([py, str(here / "split_dataset.py"), str(source), str(args.output),
@@ -46,7 +52,7 @@ def main() -> None:
     for split in ("train", "val"):
         images = str(args.output / f"{split}_groups")
         table = str(args.output / f"{split}_features.csv")
-        if args.preferences is not None:
+        if preferences:
             run([py, str(here / "features.py"), "--image-dir", images, "--out", table])
         else:
             run([py, str(here / "feature_extractor.py"), images, table])

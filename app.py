@@ -1,14 +1,20 @@
 # app.py
+import argparse
+from pathlib import Path
+
 import gradio as gr
 from pipeline import run_pipeline
-from project_paths import ROOT_DIR
+from project_paths import MODEL_PATH, ROOT_DIR
+
+model_path = MODEL_PATH
+prepared_input = False
 
 def process_folder(folder_path):
     if not folder_path:
         return "请先输入文件夹路径", None, ""
     
     try:
-        result = run_pipeline(str(ROOT_DIR / folder_path))
+        result = run_pipeline(str(ROOT_DIR / folder_path), model_path=model_path, prepared=prepared_input)
         if "error" in result:
             return result["error"], None, ""
             
@@ -42,4 +48,10 @@ with gr.Blocks(title="智能选片系统") as demo:
     )
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="启动智能选片界面")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径")
+    parser.add_argument("--prepared", action="store_true", help="输入为已统一导出的照片目录")
+    args = parser.parse_args()
+    model_path = args.model
+    prepared_input = args.prepared
     demo.launch()

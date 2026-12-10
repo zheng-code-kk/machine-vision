@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from split_dataset import visible_group_dirs
+
+
+def resize_testa_image(rgb):
+    # 同一像素预算，保持宽高比，小图不放大。
+    from PIL import Image
+
+    scale = min(1.0, math.sqrt(192**2 / (rgb.width * rgb.height)))
+    size = (max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale)))
+    return rgb.resize(size, Image.Resampling.LANCZOS)
+
+
+def save_candidate_jpeg(rgb, destination):
+    rgb.info.clear()
+    rgb.save(destination, format="JPEG", quality=90, subsampling=2)
 
 
 def load_preferences(path: Path) -> dict[str, str]:
@@ -28,10 +43,24 @@ def load_preferences(path: Path) -> dict[str, str]:
     return preferences
 
 
-def prepare_candidates(source: Path, preferences_path: Path, output: Path) -> None:
+def preferred_candidate(group_id: str, names: list[str], preferences: dict[str, str]) -> str:
+    """核对选中图，避免旧GT副本混入按选片清单构建的候选集。"""
+    from features import find_gt
+
+    legacy_files = find_gt(names)
+    if legacy_files:
+        raise ValueError(f"{group_id}的候选集中仍有旧GT副本：{legacy_files}。请使用统一导出的候选图。")
+    preferred = preferences.get(group_id)
+    if preferred is None or preferred not in names:
+        raise ValueError(f"{group_id}的选中图在清单中缺失或不在候选图中：{preferred}")
+    return preferred
+
+
+def prepare_candidates(source: Path, preferences_path: Path | None, output: Path) -> None:
+    """选片清单存在时使用原图文件名，否则以testA中的GT作为选中候选。"""
     from PIL import Image, ImageOps
 
-    from features import list_images
+    from features import find_gt, list_images
 
     source = source.resolve()
     output = output.resolve()
@@ -41,9 +70,23 @@ def prepare_candidates(source: Path, preferences_path: Path, output: Path) -> No
         raise FileExistsError(f"统一导出的目录已存在：{output}")
 
     groups = visible_group_dirs(source)
-    preferences = load_preferences(preferences_path)
-    if set(preferences) != {group.name for group in groups}:
+    preferences = load_preferences(preferences_path) if preferences_path is not None else None
+    if preferences is not None and set(preferences) != {group.name for group in groups}:
         raise ValueError("选中图清单的组名必须与原图目录中的组名一致。")
+
+    candidates = {}
+    for group in groups:
+        names = list_images(str(group), exclude_gt=preferences is not None)
+        if preferences is None:
+            selected = find_gt(names)
+            if len(selected) != 1:
+                raise ValueError(f"{group.name}应有一张testA选中图，实际为：{selected}")
+            preferred = selected[0]
+        else:
+            preferred = preferred_candidate(group.name, names, preferences)
+        if len(names) < 2:
+            raise ValueError(f"{group.name}至少需要两张候选原图。")
+        candidates[group] = names, preferred
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".candidate-export-", dir=output.parent) as temporary:
@@ -53,12 +96,7 @@ def prepare_candidates(source: Path, preferences_path: Path, output: Path) -> No
         with (staged / "preferences.csv").open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(["group_id", "preferred_image"])
-            for group in groups:
-                names = list_images(str(group))
-                preferred = preferences[group.name]
-                if len(names) < 2 or preferred not in names:
-                    raise ValueError(f"{group.name}至少需要两张候选图，且选中图必须在候选中：{preferred}")
-
+            for group, (names, preferred) in candidates.items():
                 # 文件名和位置只取决于候选集合及组名，与标注无关。
                 random.Random(group.name).shuffle(names)
                 target = groups_dir / group.name
@@ -67,8 +105,11 @@ def prepare_candidates(source: Path, preferences_path: Path, output: Path) -> No
                     output_name = f"img_{index:04d}.jpg"
                     with Image.open(group / name) as image:
                         rgb = ImageOps.exif_transpose(image).convert("RGB")
-                        rgb.thumbnail((720, 720), Image.Resampling.LANCZOS)
-                        rgb.save(target / output_name, format="JPEG", quality=90, subsampling=2)
+                        if preferences is None:
+                            rgb = resize_testa_image(rgb)
+                        else:
+                            rgb.thumbnail((720, 720), Image.Resampling.LANCZOS)
+                        save_candidate_jpeg(rgb, target / output_name)
                     if name == preferred:
                         writer.writerow([group.name, output_name])
         staged.rename(output)
@@ -77,7 +118,10 @@ def prepare_candidates(source: Path, preferences_path: Path, output: Path) -> No
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="每组一个文件夹的原图目录")
-    parser.add_argument("preferences", type=Path, help="含group_id、preferred_image的原图标注CSV")
+    parser.add_argument("preferences", type=Path, nargs="?", help="含group_id、preferred_image的原图标注CSV")
     parser.add_argument("output", type=Path, help="用于生成groups/和preferences.csv的新目录")
+    parser.add_argument("--testa-gt", action="store_true", help="用testA各组的GT作为选中的候选图")
     args = parser.parse_args()
+    if args.testa_gt == (args.preferences is not None):
+        parser.error("请在原图标注CSV与--testa-gt中选用一种标注来源。")
     prepare_candidates(args.source, args.preferences, args.output)

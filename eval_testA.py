@@ -22,9 +22,10 @@ import pandas as pd
 
 from features import (attach_scores, ensure_same_images, extract_folder,
                       find_gt, list_images, rank_table)
-from prepare_candidates import load_preferences
+from pipeline import run_pipeline
+from prepare_candidates import load_preferences, preferred_candidate
 from project_paths import DATA_DIR, MODEL_PATH
-from ranker import SceneConditionalRanker, predict_scores
+from ranker import CLIP_RANKING_INPUTS, SceneConditionalRanker, predict_scores
 from scene_classifier import SCENES, SCENE_METHODS, SCENE_SCHEMA, UNKNOWN_SCENE, get_scene_probs, probs_to_scene
 
 
@@ -68,7 +69,7 @@ def _load_labels(path: str) -> dict:
         if scene not in (*SCENES, UNKNOWN_SCENE):
             raise ValueError(f"{path}包含未知场景：{scene}")
         labels[r["group_id"]] = soft or ({scene: 1.0} if scene != UNKNOWN_SCENE else {})
-    print(f"复用场景标签：{path}（{len(labels)} 组），跳过 CLIP 推理")
+    print(f"复用场景标签：{path}（{len(labels)}组）")
     return labels
 
 
@@ -77,8 +78,9 @@ def main():
     ap.add_argument("--image-dir", default=str(DATA_DIR / "testA"))
     ap.add_argument("--model", default=str(MODEL_PATH))
     ap.add_argument("--method", choices=SCENE_METHODS, default="auto")
-    ap.add_argument("--labels", default="", help="复用已算好的场景标签 CSV，跳过推理")
+    ap.add_argument("--labels", default="", help="复用已算好的场景标签CSV")
     ap.add_argument("--preferences", type=Path, help="从选中图清单读取真值")
+    ap.add_argument("--prepared", action="store_true", help="CLIP候选模型的输入已统一导出")
     ap.add_argument("--save-labels", default="", help="把本次场景结果存成 CSV，供下次 --labels 复用")
     ap.add_argument("--out", default="eval_testA.csv")
     ap.add_argument("--max-per-group", type=int, default=6, help="场景投票每组用几张图")
@@ -91,20 +93,36 @@ def main():
     try:
         model = SceneConditionalRanker.load(args.model)
         precomputed = _load_labels(args.labels) if args.labels else {}
-    except ValueError as exc:
+        preferences = load_preferences(args.preferences) if args.preferences is not None else None
+    except (OSError, ValueError) as exc:
         ap.error(str(exc))
-    preferences = load_preferences(args.preferences) if args.preferences is not None else None
     rows, label_rows, hit1, hit3, n = [], [], 0, 0, 0
+    use_clip = getattr(model, "ranking_input", None) in CLIP_RANKING_INPUTS
 
     for gid, gdir in _group_dirs(args.image_dir):
         names = list_images(gdir)
+        if preferences is not None:
+            try:
+                gts = [preferred_candidate(gid, names, preferences)]
+            except ValueError as exc:
+                ap.error(str(exc))
+        else:
+            gts = find_gt(names)
         if not names:
             continue
 
-        # 1) 场景：能复用就用 CSV，否则现算
+        if use_clip:
+            result = run_pipeline(gdir, model_path=args.model, prepared=args.prepared)
+            if "error" in result:
+                ap.error(f"{gid}评测失败：{result['error']}")
+
+        # 场景标签可单独复用，候选模型仍使用CLIP图像特征打分。
         if gid in precomputed:
             scene = precomputed[gid]
             method = "reused" if scene else "global"
+        elif use_clip:
+            scene = result["scene_probs"] if args.method not in ("global", "heuristic") else {}
+            method = "clip" if scene else "global"
         else:
             vote_paths = [os.path.join(gdir, f) for f in names[: args.max_per_group]]
             probs, method = get_scene_probs(vote_paths, method=args.method)
@@ -120,19 +138,15 @@ def main():
         })
 
         # 2) 特征 + 分数：同一张表，按行对齐，长度不符直接抛错
-        df = extract_folder(gdir)
-        ensure_same_images(df["image_name"], names)
-        df = attach_scores(df, predict_scores(df, scene or None, model=model))
+        if use_clip:
+            df = pd.DataFrame(result["raw_scores"])
+        else:
+            df = extract_folder(gdir)
+            ensure_same_images(df["image_name"], names)
+            df = attach_scores(df, predict_scores(df, scene or None, model=model))
         ranked = rank_table(df)
 
-        # 3) 模型完成打分后才读取本组真值。
-        if preferences is None:
-            gts = find_gt(names)
-        else:
-            preferred = preferences.get(gid)
-            if preferred not in names:
-                ap.error(f"{gid}的选中图在清单中缺失或不在候选图中：{preferred}")
-            gts = [preferred]
+        # 3) 对照选中项统计名次，真值独立于模型输入。
         gt_rank = None
         if gts:
             hit = ranked[ranked["image_name"] == gts[0]]

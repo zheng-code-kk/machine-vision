@@ -116,21 +116,31 @@ class ClipSceneClassifier:
             embeds = self._normalize(self._as_tensor(self.model.get_text_features(**inputs)))
         return embeds, np.asarray(owner)
 
-    def image_probs(self, paths):
-        import numpy as np
-        from PIL import Image
+    def encode_images(self, images):
         torch = self.torch
-        imgs = [Image.open(p).convert("RGB") for p in paths]
+        batches = []
         with torch.no_grad():
-            inputs = self.processor(images=imgs, return_tensors="pt").to(self.device)
-            f = self._normalize(self._as_tensor(self.model.get_image_features(**inputs)))
-            logits = (100.0 * f @ self.prompt_embeds.T).cpu().numpy()
-            cls_logits = np.stack([logits[:, self.prompt_owner == k].mean(axis=1)
-                                   for k in range(len(SCENES))], axis=1)
-            cls_logits -= cls_logits.max(axis=1, keepdims=True)
-            probs = np.exp(cls_logits)
-            probs /= probs.sum(axis=1, keepdims=True)
-        return probs
+            for start in range(0, len(images), 8):
+                inputs = self.processor(images=images[start:start + 8], return_tensors="pt").to(self.device)
+                batches.append(self._normalize(self._as_tensor(self.model.get_image_features(**inputs))))
+        return torch.cat(batches)
+
+    def probabilities_from_embeddings(self, embeddings):
+        logits = (100.0 * embeddings @ self.prompt_embeds.T).cpu().numpy()
+        cls_logits = np.stack([logits[:, self.prompt_owner == k].mean(axis=1)
+                               for k in range(len(SCENES))], axis=1)
+        cls_logits -= cls_logits.max(axis=1, keepdims=True)
+        probs = np.exp(cls_logits)
+        return probs / probs.sum(axis=1, keepdims=True)
+
+    def image_probs(self, paths):
+        from PIL import Image
+
+        images = []
+        for path in paths:
+            with Image.open(path) as image:
+                images.append(image.convert("RGB"))
+        return self.probabilities_from_embeddings(self.encode_images(images))
 
 
 _MODEL_CACHE: dict = {}

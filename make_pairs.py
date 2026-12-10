@@ -8,7 +8,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-from prepare_candidates import load_preferences
+from prepare_candidates import load_preferences, preferred_candidate
 
 
 def parse_args() -> argparse.Namespace:
@@ -40,11 +40,11 @@ def main() -> None:
         names = grouped[group_id]
         if preferences is None:
             gt_names = [name for name in names if is_gt(name)]
+            if len(gt_names) != 1:
+                raise ValueError(f"{group_id}应且只能有一个GT图片，实际为{gt_names}")
+            winner = gt_names[0]
         else:
-            gt_names = [name for name in names if name == preferences.get(group_id)]
-        if len(gt_names) != 1:
-            raise ValueError(f"{group_id}应且只能有一个GT图片，实际为{gt_names}")
-        winner = gt_names[0]
+            winner = preferred_candidate(group_id, names, preferences)
         for loser in sorted(name for name in names if name != winner):
             pairs.append({
                 "group_id": group_id,
