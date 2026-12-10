@@ -34,8 +34,13 @@ def load_candidate_image(path, *, prepared):
             return image.convert("RGB")
 
 
-def _standardize(scores):
-    return (scores - scores.mean()) / max(scores.std(), 1e-8)
+def _standardize(scores, minimum_std=0.0):
+    return (scores - scores.mean()) / max(scores.std(), minimum_std, 1e-8)
+
+
+def _full_image_sharpness(image):
+    gray = _gray(np.asarray(image, dtype=np.float32) / 255.0)
+    return float(np.log10(1.0 + _laplacian(gray * 255.0).var()))
 
 
 def blend_scores(clip, full, subject, completeness):
@@ -72,11 +77,12 @@ def blend_composition(base, framing):
 def score_images(images, embeddings, model, *, ranking_input="clip", penalty_flags=None):
     clip = model.predict_scores(embeddings, None)
     if ranking_input != "clip" and ranking_input in CLIP_RANKING_INPUTS:
-        full = []
-        for image in images:
-            gray = _gray(np.asarray(image, dtype=np.float32) / 255.0)
-            full.append(float(np.log10(1.0 + _laplacian(gray * 255.0).var())))
-        scores = 0.50 * _standardize(clip) + 0.50 * _standardize(np.asarray(full))
+        full = np.asarray([_full_image_sharpness(image) for image in images])
+        floors = None
+        if ranking_input == "clip_motion_tilt" and len(images) == 2:
+            floors = getattr(model, "two_candidate_score_floors", None)
+        clip_floor, sharpness_floor = floors if floors is not None else (0.0, 0.0)
+        scores = 0.50 * _standardize(clip, clip_floor) + 0.50 * _standardize(full, sharpness_floor)
         used = np.zeros(len(images), dtype=bool)
         if ranking_input == "clip_composition":
             scores, used = blend_composition(scores, [subject_framing(image) for image in images])
@@ -115,10 +121,26 @@ def _fit_clip_ranker(embeddings, win, lose):
     return model
 
 
+def _calibrate_two_candidate_scores(model, groups):
+    """用训练集双候选组的组内标准差中位数设置两项分数下限。"""
+    two_candidate_groups = [group for group in groups if len(group.names) == 2]
+    if two_candidate_groups:
+        clip_stds = [model.predict_scores(group.embeddings, None).std() for group in two_candidate_groups]
+        sharpness_stds = [
+            np.std([_full_image_sharpness(image) for image in group.images])
+            for group in two_candidate_groups
+        ]
+        model.two_candidate_score_floors = (float(np.median(clip_stds)), float(np.median(sharpness_stds)))
+
+
 def _save_clip_ranker(model, out_model, *, ranking_input):
     model.ranking_input = ranking_input
     out_model.parent.mkdir(parents=True, exist_ok=True)
     model.save(out_model)
+    floors = getattr(model, "two_candidate_score_floors", None)
+    if floors is not None:
+        clip_floor, sharpness_floor = floors
+        print(f"双候选组标准差下限为CLIP={clip_floor:.6g}、全图清晰度={sharpness_floor:.6g}")
     print(f"CLIP候选排序模型：{out_model}")
 
 
@@ -145,10 +167,15 @@ def train_clip_ranker(data_dir, out_model, *, ranking_input="clip"):
 
     classifier = get_classifier()
     embeddings = []
+    calibration_groups = []
     for group, names in candidates.items():
         images = [load_candidate_image(data_dir / "train_groups" / group / name, prepared=True) for name in names]
-        embeddings.append(classifier.encode_images(images).cpu().numpy())
+        encoded = classifier.encode_images(images).cpu().numpy()
+        embeddings.append(encoded)
+        if ranking_input == "clip_motion_tilt" and len(names) == 2:
+            calibration_groups.append(CandidateGroup(group, names, winners[group], images, encoded))
     model = _fit_clip_ranker(np.vstack(embeddings), win, lose)
+    _calibrate_two_candidate_scores(model, calibration_groups)
     print(f"训练集：{len(groups)}组，{len(feats)}张图，{len(win)}条偏好对")
     _save_clip_ranker(model, out_model, ranking_input=ranking_input)
 
@@ -185,7 +212,7 @@ def _load_prepared_groups(prepared_dir):
     return groups
 
 
-def _fit_preference_groups(groups):
+def _fit_preference_groups(groups, *, ranking_input="clip"):
     win, lose = [], []
     offset = 0
     for group in groups:
@@ -195,7 +222,10 @@ def _fit_preference_groups(groups):
                 win.append(offset + winner)
                 lose.append(offset + index)
         offset += len(group.names)
-    return _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
+    model = _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
+    if ranking_input == "clip_motion_tilt":
+        _calibrate_two_candidate_scores(model, groups)
+    return model
 
 
 def cross_validate_groups(groups, *, ranking_input="clip"):
@@ -203,7 +233,7 @@ def cross_validate_groups(groups, *, ranking_input="clip"):
     results = []
     for held_out in groups:
         training = [group for group in groups if group.group_id != held_out.group_id]
-        model = _fit_preference_groups(training)
+        model = _fit_preference_groups(training, ranking_input=ranking_input)
         penalty_flags = {}
         scores, used, _ = score_images(held_out.images, held_out.embeddings, model,
                                        ranking_input=ranking_input, penalty_flags=penalty_flags)
@@ -239,7 +269,7 @@ def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="
     print(f"选中图平均名次：{results.preferred_rank.mean():.2f}")
     print(f"交叉验证明细：{cv_results}")
 
-    model = _fit_preference_groups(groups)
+    model = _fit_preference_groups(groups, ranking_input=ranking_input)
     print(f"最终训练：{len(groups)}组，{sum(len(group.names) - 1 for group in groups)}条偏好对")
     _save_clip_ranker(model, out_model, ranking_input=ranking_input)
 

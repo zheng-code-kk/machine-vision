@@ -13,7 +13,7 @@
 | `scene_classifier.py` | CLIP 零样本场景识别 + 组级投票，输出软标签 |
 | `ranker.py` | 场景条件化排序模型，对外提供 `predict_scores` |
 | `train.py` | 一键训练，产出 `rank_model.pkl` 与训练日志 |
-| `clip_ranker.py` | 期末候选排序模型，支持A集按拍摄组交叉验证和全量重训 |
+| `clip_ranker.py` | 期末候选排序模型，支持按拍摄组交叉验证和全量重训 |
 | `extract_weights.py` | 分场景特征权重图 `feature_weights.png` |
 | `eval_testA.py` | 在测试集 A（20 组带 GT）上自检 Top-1 / Top-3 |
 | `test_contract.py` | 用真实训练照片和正式模型检查排序接口 |
@@ -32,13 +32,13 @@ CLIP不可用时只使用全局排序权重，`method`记录为`global`。可以
 
 ### B集选片
 
-仓库已附使用A集全部20组训练的组合模型。基础分为CLIP排序分与全图清晰度各占50%，拖影和倾斜分别在具备可靠依据时触发扣分，合计最多扣5%。
+仓库中的组合模型用`testA`和`testC`共42组训练。基础分为CLIP排序分与全图清晰度各占50%，拖影和倾斜分别在具备可靠依据时触发扣分，合计最多扣5%。
 
 ```bash
 python app.py --model rank_model_clip_motion_tilt_all_groups.pkl
 ```
 
-将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。A集留一组交叉验证结果为Top-1 12/20、Top-3 18/20。[逐组验证明细](results/leave_one_group_out_motion_tilt.csv)
+将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。A＋C留一组交叉验证的Top-1为27/42（64.29%），Top-3为40/42（95.24%）。[A集单独训练的历史明细](results/leave_one_group_out_motion_tilt.csv)
 
 ### 历史15＋5对照
 
@@ -86,7 +86,7 @@ python run_b.py /path/to/testA data-preferences --testa-gt
 
 先统一导出`testA`，再复用现有CLIP权重训练成对排序。候选模型把47.5%分给CLIP、37.5%分给全图清晰度、10%分给主体清晰度，主体完整度的扣分上限为5%。组内至少两张图定位到可比较的主体时才启用主体清晰度。对主体定位不可靠的照片，这10%归回全图清晰度。
 
-`--cross-validate`使用`prepared/groups`中的全部20组。每轮留出一个完整拍摄组，从其余19组构建偏好对并训练。每组得到一次独立于该轮训练的预测，结果写入`leave_one_group_out.csv`。汇总结束后会用全部20组生成供B使用的模型。
+`--cross-validate`使用`prepared/groups`中的全部拍摄组。每轮留出一个完整拍摄组，从其余组构建偏好对并训练。每组得到一次独立于该轮训练的预测，结果写入交叉验证明细CSV。汇总结束后用全部组重训供B使用的模型。
 
 ```bash
 python prepare_candidates.py /path/to/testA data-preferences/prepared --testa-gt
@@ -128,6 +128,8 @@ python clip_ranker.py --data-dir data-preferences --cross-validate --tilt
 ```
 
 `--motion-tilt`把这两项扣分合到同一份模型。主体定位可靠且主体内至少三个方向有足够边缘时，才判断拖影。画面有一致的长参照线且估计角度超过3°时，才对倾斜扣分。两项各自触发，合计最多扣5%，均未触发时按50/50基础分排序。
+
+此模式重训时会记录训练集中双候选组的CLIP和全图清晰度的组内标准差中位数。只在恰好两张候选时，以该中位数为对应标准差的下限。留一组验证每折只用训练组计算下限。
 
 ```bash
 python clip_ranker.py --data-dir data-preferences --cross-validate --motion-tilt
@@ -182,15 +184,15 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 ## 评测口径
 
-- CLIP候选模型用A集20组的留一组交叉验证结果报告成绩。每轮的特征标准化和排序权重由该轮19个训练组拟合。
-- 全20组重训得到提交模型，用于B集推理。B集照片按原分组送入模型，结果保留原文件名。
+- CLIP组合模型在A＋C的42组上做留一组交叉验证。每轮用41个训练组拟合特征标准化、排序权重和双候选组的分数下限。
+- 用全部42组重训的模型供B集推理。B集照片按原分组送入模型，结果保留原文件名。
 - 历史手工特征模型的15＋5划分由`data/split_manifest.csv`记录。
 
 ## 已知限制
 
 - 场景概率取决于当前CLIP提示词。可用`--method global`对照全局排序结果，检验场景信息对选片的影响。
 - `openai/clip-vit-base-patch32` 在 CPU 上对 140 张图做推理约 1 分钟，可接受；换 ViT-L/14 精度更高但模型 1.7 GB，答辩机器不一定吃得下。
-- A集只有20个拍摄组，报告同时列出命中组数和总组数。
+- A、C两集的候选图数量分布不同，报告按数据集列出命中组数和总组数。
 
 ## 交付物
 

@@ -48,6 +48,28 @@ class SubjectRankingTest(unittest.TestCase):
         self.assertEqual(results.training_groups.tolist(), [2, 2, 2])
         self.assertEqual(results.training_pairs.tolist(), [2, 2, 2])
 
+    def test_fold_floors_use_only_two_candidate_training_groups(self):
+        groups = [
+            CandidateGroup("A0", ["low.jpg", "chosen.jpg"], "chosen.jpg", [0, 4], np.array([[0, 0], [0, 2]])),
+            CandidateGroup("A1", ["low.jpg", "chosen.jpg"], "chosen.jpg", [0, 8], np.array([[1, 0], [1, 6]])),
+            CandidateGroup("A2", ["low.jpg", "mid.jpg", "chosen.jpg"], "chosen.jpg", [0, 20, 40],
+                           np.array([[2, 0], [2, 20], [2, 40]])),
+        ]
+
+        def fit(embeddings, win, lose):
+            return SimpleNamespace(predict_scores=lambda inputs, scene: inputs[:, 1])
+
+        def score(images, embeddings, model, *, ranking_input, penalty_flags):
+            expected = {0: (3.0, 4.0), 1: (1.0, 2.0), 2: (2.0, 3.0)}
+            self.assertEqual(model.two_candidate_score_floors, expected[embeddings[0, 0]])
+            return model.predict_scores(embeddings, None), None, None
+
+        with patch("clip_ranker._fit_clip_ranker", side_effect=fit), patch(
+            "clip_ranker._full_image_sharpness", side_effect=float
+        ), patch("clip_ranker.score_images", side_effect=score):
+            results = cross_validate_groups(groups, ranking_input="clip_motion_tilt")
+        self.assertEqual(results.preferred_rank.tolist(), [1, 1, 1])
+
     def test_subject_weight_replaces_only_the_reliable_photos_full_image_weight(self):
         clip = np.array([3.0, 1.0, 2.0])
         full = np.array([1.0, 2.0, 3.0])
@@ -161,7 +183,7 @@ class SubjectRankingTest(unittest.TestCase):
 
     def test_combined_penalties_have_independent_gates_and_share_the_cap(self):
         clip = np.array([1.0, 2.0, 3.0, 4.0])
-        model = SimpleNamespace(predict_scores=Mock(return_value=clip))
+        model = SimpleNamespace(predict_scores=Mock(return_value=clip), two_candidate_score_floors=(10.0, 10.0))
         images = [Image.new("RGB", (24, 24), "#eeeeee")] * 4
         flags = {}
         with patch("clip_ranker.subject_motion_blur", side_effect=[None, 0.8, 0.8, None]), patch(
@@ -178,6 +200,19 @@ class SubjectRankingTest(unittest.TestCase):
             scores, used, _ = score_images(images, None, model, ranking_input="clip_motion_tilt")
         np.testing.assert_allclose(scores, base)
         self.assertFalse(used.any())
+
+    def test_training_floors_preserve_different_margins_for_two_candidates(self):
+        images = [Image.new("RGB", (24, 24), "#eeeeee")] * 2
+        model = SimpleNamespace(predict_scores=Mock(return_value=np.array([0.0, 1.0])))
+        with patch("clip_ranker._full_image_sharpness", side_effect=[0.25, 0.0] * 2), patch(
+            "clip_ranker.subject_motion_blur", return_value=None
+        ), patch("clip_ranker.tilt_penalty", return_value=0.0):
+            legacy, _, _ = score_images(images, None, model, ranking_input="clip_motion_tilt")
+            model.two_candidate_score_floors = (1.0, 1.0)
+            calibrated, _, _ = score_images(images, None, model, ranking_input="clip_motion_tilt")
+
+        np.testing.assert_allclose(legacy, [0.0, 0.0])
+        np.testing.assert_allclose(calibrated, [-0.1875, 0.1875])
 
     def test_isolated_subject_passes_and_background_stripe_falls_back(self):
         def quality(image):
