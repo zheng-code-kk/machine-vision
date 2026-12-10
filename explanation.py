@@ -12,12 +12,12 @@ def generate_explanation(scene: str, results: list, best_image_path: str, feats_
     # 如果有特征数据，进行多维度的细节对比
     if feats_df is not None and len(results) > 1:
         # 找到最佳图和次优图的特征行
-        # 假设 results 里的字典里有 image_name 或 path
         try:
-            # 匹配数据（这里做个兼容，防止报错）
-            best_row = feats_df[feats_df['image_name'].apply(lambda x: x in best_item['image_path'])].iloc[0]
-            second_path = results[1]['image_path']
-            second_row = feats_df[feats_df['image_name'].apply(lambda x: x in second_path)].iloc[0]
+            best_name = best_item.get('image_name', os.path.basename(best_item['image_path']))
+            second_item = results[1]
+            second_name = second_item.get('image_name', os.path.basename(second_item['image_path']))
+            best_row = feats_df.loc[feats_df['image_name'].eq(best_name)].iloc[0]
+            second_row = feats_df.loc[feats_df['image_name'].eq(second_name)].iloc[0]
             
             # 计算差异，找出优势项
             details = []
