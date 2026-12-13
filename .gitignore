@@ -3,3 +3,6 @@ __pycache__/
 /eval_testA.csv
 /scene_labels_testA.csv
 .cache/
+/data-local/
+/data-dual/
+/data-preferences/

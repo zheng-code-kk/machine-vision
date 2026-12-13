@@ -4,7 +4,7 @@
     python train.py --features data/train_features.csv \
                     --pairs data/train_pairs.csv \
                     --labels data/train_scene_labels.csv \
-                    --out-model rank_model.pkl --log train_log.txt
+                    --out-model rank_model.pkl --log experiments/legacy/train_log.txt
 
 只读 train_*（15 组）。任何以 val 开头的 group_id 都会被拒绝，除非显式加 --allow-val。
 """
@@ -149,7 +149,7 @@ def main():
     ap.add_argument("--pairs", default=str(DATA_DIR / "train_pairs.csv"))
     ap.add_argument("--labels", default=str(DATA_DIR / "train_scene_labels.csv"))
     ap.add_argument("--out-model", default=str(LEGACY_MODEL_PATH))
-    ap.add_argument("--log", default=str(ROOT_DIR / "train_log.txt"))
+    ap.add_argument("--log", default=str(ROOT_DIR / "experiments" / "legacy" / "train_log.txt"))
     ap.add_argument("--winner-col", default="winner")
     ap.add_argument("--loser-col", default="loser")
     ap.add_argument("--scene-col", default="scene")
@@ -202,12 +202,6 @@ def main():
         f"留一组CV Top-1 选片一致率: {np.mean(top1):.4f}" if top1 else "留一组CV Top-1: 无有效样本",
         "Python: " + sys.version.split()[0],
     ]
-    try:
-        import sklearn
-        lines.append("sklearn: " + sklearn.__version__)
-    except Exception:
-        pass
-
     with open(args.log, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))

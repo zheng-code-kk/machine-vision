@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from features import extract_folder
-from project_paths import DATA_DIR
+from project_paths import DATA_DIR, TESTA_DIR
 from ranker import SCENES, load_model, predict_scores, rank_group
 from train import build_scene_map
 
@@ -13,7 +13,7 @@ def main():
     scenes = build_scene_map(labels, "scene")
     group_id, weights = next((group, scene) for group, scene in scenes.items()
                              if isinstance(scene, dict))
-    df = extract_folder(str(DATA_DIR / "train_groups" / group_id))
+    df = extract_folder(str(TESTA_DIR / group_id))
     model = load_model()
 
     primary, secondary = weights

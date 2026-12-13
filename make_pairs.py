@@ -8,6 +8,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+from features import is_gt
 from prepare_candidates import load_preferences, preferred_candidate
 
 
@@ -17,10 +18,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("output_csv", type=Path, help="train_pairs.csv输出路径")
     parser.add_argument("--preferences", type=Path, help="独立的选中图清单")
     return parser.parse_args()
-
-
-def is_gt(filename: str) -> bool:
-    return Path(filename).stem.casefold() == "gt"
 
 
 def main() -> None:

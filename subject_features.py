@@ -77,45 +77,6 @@ def _foreground_mask(image: Image.Image):
     return mask
 
 
-def subject_framing(image: Image.Image) -> tuple[float, float] | None:
-    """返回主体外接框占画面的比例和归一化最小边距。"""
-    mask = _foreground_mask(image)
-    if mask is None:
-        return None
-    y, x = np.nonzero(mask)
-    height, width = mask.shape
-    left, right, top, bottom = x.min(), x.max(), y.min(), y.max()
-    area = (right - left + 1) * (bottom - top + 1) / mask.size
-    margin = min(left / width, (width - 1 - right) / width,
-                 top / height, (height - 1 - bottom) / height)
-    return float(area), float(margin)
-
-
-def edge_clutter(image: Image.Image) -> float:
-    """估计边缘小块相对邻域的色差。已定位主体覆盖的块不计入。"""
-    grid_size = 8
-    colors = np.asarray(image.resize((grid_size, grid_size), Image.Resampling.BOX), dtype=np.float64) / 255
-    contrast = np.zeros((grid_size, grid_size))
-    for y, x in np.ndindex(contrast.shape):
-        if 0 < y < grid_size - 1 and 0 < x < grid_size - 1:
-            continue
-        neighbors = [colors[ny, nx]
-                     for ny in range(max(0, y - 1), min(grid_size, y + 2))
-                     for nx in range(max(0, x - 1), min(grid_size, x + 2))
-                     if (ny, nx) != (y, x)]
-        typical = np.median(neighbors, axis=0)
-        contrast[y, x] = np.max(np.abs(colors[y, x] - typical))
-
-    if contrast.max() <= 0.15:
-        return 0.0
-    foreground = _foreground_mask(image)
-    if foreground is not None:
-        coverage = Image.fromarray(foreground.astype(np.uint8) * 255)
-        coverage = np.asarray(coverage.resize((grid_size, grid_size), Image.Resampling.BOX)) / 255
-        contrast[coverage >= 0.25] = 0.0
-    return float(np.clip((contrast.max() - 0.15) / 0.30, 0.0, 1.0))
-
-
 def _subject_interior(mask, size, *, filter_size=3):
     inner = Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(filter_size))
     return np.asarray(inner.resize(size, Image.Resampling.NEAREST)) > 0
@@ -151,19 +112,3 @@ def subject_motion_blur(image: Image.Image) -> float | None:
     width_signal = np.clip((widest - 0.75) / 0.15, 0, 1)
     directional_signal = np.clip((widest - min(retained) - 0.15) / 0.20, 0, 1)
     return float(width_signal * directional_signal)
-
-
-def subject_quality(image: Image.Image, laplacian: np.ndarray) -> tuple[float | None, float]:
-    """返回主体清晰度和完整度。主体不明确时返回空清晰度和中性完整度。"""
-    mask = _foreground_mask(image)
-    if mask is None:
-        return None, 1.0
-    y, x = np.nonzero(mask)
-    width, height = x.max() - x.min() + 1, y.max() - y.min() + 1
-    contact = max(mask[0].sum() / width, mask[-1].sum() / width,
-                  mask[:, 0].sum() / height, mask[:, -1].sum() / height)
-    inner = _subject_interior(mask, image.size)
-    if inner.sum() < 64:
-        return None, 1.0
-    sharpness = float(np.log10(1.0 + laplacian[inner].var()))
-    return sharpness, float(1.0 - contact) if contact >= 0.10 else 1.0

@@ -10,7 +10,7 @@ import pandas as pd
 from features import find_gt, list_images
 from pipeline import run_pipeline
 from prepare_candidates import load_preferences, preferred_candidate
-from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
+from project_paths import DATA_DIR, MODEL_PATH, TESTA_DIR
 
 
 def evaluate_5_groups(
@@ -33,9 +33,7 @@ def evaluate_5_groups(
     if not model_path.is_file():
         raise FileNotFoundError(f"找不到排序模型：{model_path}")
 
-    val_dir = data_dir / "val_groups"
-    if not val_dir.exists() and data_dir.resolve() == DATA_DIR.resolve():
-        val_dir = ROOT_DIR / "val_groups"
+    val_dir = TESTA_DIR if data_dir.resolve() == DATA_DIR.resolve() else data_dir / "val_groups"
 
     groups = []
     for group_id in val_groups:

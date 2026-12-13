@@ -2,10 +2,11 @@
 import os
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 # 1. 导入模块
-from scene_classifier import get_classifier
+from scene_classifier import UNKNOWN_SCENE, get_classifier
 from features import attach_scores, ensure_same_images, extract_folder, list_images, rank_table
 from project_paths import MODEL_PATH
 from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker, predict_scores
@@ -15,12 +16,30 @@ from llava_explainer import LLAVA_MODEL, explain_selection
 # 全局缓存模型，避免每次跑一组图都要重新加载大模型
 _MODEL_CACHE = {}
 
-def get_models(model_path: str | Path = MODEL_PATH):
+def get_ranker(model_path: str | Path = MODEL_PATH):
     model_path = Path(model_path).resolve()
     if model_path not in _MODEL_CACHE:
         print(f"正在加载排序模型：{model_path}...")
         _MODEL_CACHE[model_path] = SceneConditionalRanker.load(model_path)
-    return get_classifier(), _MODEL_CACHE[model_path]
+    return _MODEL_CACHE[model_path]
+
+
+def get_models(model_path: str | Path = MODEL_PATH, *, need_scene=True):
+    model = get_ranker(model_path)
+    need_encoder = getattr(model, "ranking_input", None) in CLIP_RANKING_INPUTS
+    return (get_classifier() if need_scene or need_encoder else None), model
+
+
+def _override_probs(scene):
+    if not scene:
+        return []
+    if set(scene) - set(SCENES):
+        raise ValueError("场景标签包含未知类别")
+    values = np.array([scene.get(s, 0) for s in SCENES], dtype=float)
+    if not np.isfinite(values).all() or (values < 0).any() or values.sum() <= 0:
+        raise ValueError("场景概率无效")
+    return values / values.sum()
+
 
 def _ranking_evidence(results):
     """按实际加权分差解释首选相对第二名的优势，含触发后的扣分。"""
@@ -49,7 +68,8 @@ def add_explanation(result, model_name=LLAVA_MODEL, *, local_only=True):
 
 def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
                  prepared: bool = False, llava_model: str | Path | None = LLAVA_MODEL,
-                 local_only: bool = True):
+                 local_only: bool = True, scene_override: dict[str, float] | None = None):
+    """scene_override为None时自动识别，空字典关闭场景融合，其他字典指定场景分布。"""
     # CLIP 和特征表使用相同的候选图片规则，兼容大小写与 .jpeg。
     if not Path(group_folder_path).is_dir():
         return {"error": "文件夹中没有图片"}
@@ -61,7 +81,8 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
         return {"error": f"找不到排序模型：{model_path}。请拉取仓库权重或用--model指定已有模型。"}
 
     # 获取全局模型
-    clf, model = get_models(model_path)
+    clf, model = get_models(model_path, need_scene=scene_override is None)
+    probs = None if scene_override is None else _override_probs(scene_override)
 
     ranking_input = getattr(model, "ranking_input", None)
     use_clip = ranking_input in CLIP_RANKING_INPUTS
@@ -74,25 +95,29 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
         dual_view = ranking_input in DUAL_VIEW_INPUTS
         embeddings = encode_candidates(clf, images, full_frame=getattr(model, "full_frame", False),
                                        dual_view=dual_view)
-        probs = (group_scene_probs(clf, embeddings) if dual_view else
-                 clf.probabilities_from_embeddings(embeddings).mean(axis=0))
+        if probs is None:
+            probs = (group_scene_probs(clf, embeddings) if dual_view else
+                     clf.probabilities_from_embeddings(embeddings).mean(axis=0))
         scores, subject_used, completeness = score_images(
             images, embeddings.cpu().numpy(), model, ranking_input=ranking_input, penalty_flags=penalty_flags,
             scene_probs=probs, score_details=details,
         )
-        feats = pd.DataFrame({"image_name": image_names, "extra_signal_used": subject_used,
-                              "subject_completeness": completeness, **penalty_flags})
+        feats = pd.DataFrame({"image_name": image_names, **penalty_flags})
+        if completeness is not None:
+            feats["subject_completeness"] = completeness
+            feats["subject_sharpness_used"] = subject_used
     else:
-        probs = clf.image_probs(image_paths).mean(axis=0)
+        if probs is None:
+            probs = clf.image_probs(image_paths).mean(axis=0)
         feats = extract_folder(group_folder_path)
         ensure_same_images(feats.get("image_name", []), image_names)
-        scores = predict_scores(feats, dict(zip(SCENES, probs)), model=model)
+        scores = predict_scores(feats, dict(zip(SCENES, probs)) or None, model=model)
 
     scene_dict = dict(zip(SCENES, map(float, probs)))
     if details:
         feats["contributions"] = [dict(zip(details["contributions"], map(float, values)))
                                   for values in zip(*details["contributions"].values())]
-    top_scene = max(scene_dict, key=scene_dict.get)
+    top_scene = max(scene_dict, key=scene_dict.get, default=UNKNOWN_SCENE)
     ranked = rank_table(attach_scores(feats, scores))
     results = []
     for row in ranked.itertuples(index=False):
@@ -103,13 +128,9 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
         }
         if details:
             item["contributions"] = row.contributions
-        if use_clip:
-            item["subject_sharpness_used"] = ranking_input == "clip" and bool(row.extra_signal_used)
+        if hasattr(row, "subject_completeness"):
+            item["subject_sharpness_used"] = bool(row.subject_sharpness_used)
             item["subject_completeness"] = float(row.subject_completeness)
-        if ranking_input == "clip_composition":
-            item["subject_composition_used"] = bool(row.extra_signal_used)
-        elif ranking_input == "clip_edge_clutter":
-            item["edge_clutter_penalized"] = bool(row.extra_signal_used)
         item.update({name: bool(getattr(row, name)) for name in penalty_flags})
         results.append(item)
 
@@ -123,25 +144,9 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
     elif ranking_input == "clip_motion_tilt":
         explanation = (f"推荐保留{results[0]['image_name']}。"
                        "排序以CLIP选片分和全图清晰度为主，主体拖影和画面倾斜各自有可靠依据时才扣分。")
-    elif ranking_input == "clip_tilt":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "排序以CLIP选片分和全图清晰度为主，并轻扣可信参照线显示的明显倾斜。")
-    elif ranking_input == "clip_motion_blur":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "排序以CLIP选片分和全图清晰度为主，主体内方向性拖影可触发轻扣分。")
-    elif ranking_input == "clip_edge_clutter":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "排序结合CLIP选片分、全图清晰度和边缘干扰扣分。")
-    elif ranking_input == "clip_composition":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "排序以CLIP选片分和全图清晰度为主，并结合可测的主体占比和边距。")
-    elif ranking_input == "clip_full":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "该图的CLIP选片分和全图清晰度加权后最高。")
     elif use_clip:
-        sharpness = "全图与主体清晰度" if results[0]["subject_sharpness_used"] else "全图清晰度"
-        explanation = (f"推荐保留{results[0]['image_name']}。该图综合得分最高，"
-                       f"排序结合了CLIP选片分、{sharpness}和主体完整度。")
+        from experiments.ablations import describe
+        explanation = f"推荐保留{results[0]['image_name']}。" + describe(ranking_input, results[0])
     else:
         explanation = generate_explanation(top_scene, results, best_image_path, feats_df=feats)
 

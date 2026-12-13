@@ -5,11 +5,14 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from PIL import Image
+
+from split_dataset import visible_group_dirs
 
 # ---------------- 图片枚举与分数对齐（全项目唯一入口） ----------------
 # 之前各模块各写一套扩展名规则，再按列表下标把分数贴回文件名，会静默错位：
@@ -27,7 +30,7 @@ def is_image(name: str) -> bool:
 
 
 def is_gt(name: str) -> bool:
-    """真值文件（GT.jpg / gt.JPG / GT.png），只用于评测，不参与选片。"""
+    """识别标注文件名。A集把GT作为候选，独立标注清单模式排除旧GT。"""
     return os.path.splitext(os.path.basename(str(name)))[0].lower() == "gt"
 
 
@@ -184,28 +187,16 @@ def extract_features(path: str) -> Dict[str, float]:
     }
 
 
-def extract_folder(root: str, group_col: str = "group_id", exclude_gt: bool = False) -> pd.DataFrame:
-    """遍历 root 下的 group 子文件夹（或直接是图片），输出特征表。
+def image_groups(root: str, exclude_gt: bool = False):
+    """统一处理单个拍摄组与多组目录，返回实际路径和候选文件名。"""
+    folder = Path(root).resolve()
+    for group in visible_group_dirs(folder) or [folder]:
+        yield group, list_images(str(group), exclude_gt=exclude_gt)
 
-    图片判定统一走 is_image()，扩展名大小写无关（00.JPG 也会被收进来）。
-    exclude_gt=True 时跳过 GT.jpg：真值是答案，不能当候选图。
-    """
-    rows = []
-    entries = sorted(os.listdir(root))
-    subdirs = [d for d in entries if os.path.isdir(os.path.join(root, d))]
-    if subdirs:
-        for d in subdirs:
-            for f in sorted(os.listdir(os.path.join(root, d))):
-                if is_image(f) and not (exclude_gt and is_gt(f)):
-                    rec = {group_col: d, "image_name": f}
-                    rec.update(extract_features(os.path.join(root, d, f)))
-                    rows.append(rec)
-    else:
-        for f in entries:
-            if is_image(f) and not (exclude_gt and is_gt(f)):
-                rec = {group_col: os.path.basename(os.path.abspath(root)), "image_name": f}
-                rec.update(extract_features(os.path.join(root, f)))
-                rows.append(rec)
+
+def extract_folder(root: str, group_col: str = "group_id", exclude_gt: bool = False) -> pd.DataFrame:
+    rows = [{group_col: group.name, "image_name": name, **extract_features(str(group / name))}
+            for group, names in image_groups(root, exclude_gt) for name in names]
     return pd.DataFrame(rows)
 
 
@@ -218,6 +209,9 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     df = extract_folder(args.image_dir)
+    if df.empty:
+        ap.error("没有成功读取任何图片")
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.out, index=False, encoding="utf-8-sig")
     print(f"{len(df)} 张图 -> {args.out}")
     print(df.head())

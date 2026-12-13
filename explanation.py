@@ -45,7 +45,7 @@ def generate_explanation(scene: str, results: list, best_image_path: str, feats_
                 score_diff = best_item["score"] - results[1]["score"]
                 reason += f"该图在综合评价函数中得分最高（领先 {score_diff:.2f} 分），整体无明显短板。"
                 
-        except Exception as e:
+        except (KeyError, IndexError, TypeError, ValueError):
             # 如果特征对比出错，回退到基础理由
             pass
             

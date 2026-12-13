@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pickle
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Union
+from typing import Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -26,10 +26,8 @@ from project_paths import LEGACY_MODEL_PATH
 
 SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
 DUAL_VIEW_INPUTS = {"clip_dual_view", "clip_scene_adaptive"}
-CLIP_RANKING_INPUTS = {
-    "clip", "clip_full", "clip_composition", "clip_edge_clutter", "clip_motion_blur", "clip_tilt",
-    "clip_motion_tilt", *DUAL_VIEW_INPUTS
-}
+EXPERIMENT_INPUTS = {"clip", "clip_full", "clip_composition", "clip_edge_clutter", "clip_motion_blur", "clip_tilt"}
+CLIP_RANKING_INPUTS = DUAL_VIEW_INPUTS | EXPERIMENT_INPUTS | {"clip_motion_tilt"}
 
 SCENE_ALIASES: Dict[str, str] = {
     # 人像类
@@ -140,27 +138,30 @@ class SceneConditionalRanker:
         self.std[self.std < 1e-8] = 1.0
         Z = (Xm - self.mean) / self.std
 
-        P = self._scene_matrix(scene, n)
-        if P.shape[0] != n:
-            P = np.tile(P[0], (n, 1))
+        # CLIP排序头在组级融合时处理场景，训练时只拟合全局参数。
+        P = None if scene is None else self._scene_matrix(scene, n)
+        if P is not None and P.shape[0] != n:
+            raise ValueError("场景矩阵行数与图片数量不一致")
 
         win = np.asarray(win, dtype=np.int64)
         lose = np.asarray(lose, dtype=np.int64)
-        rng = np.random.default_rng(self.seed)
 
         w_g = np.zeros(d)
-        W_s = np.zeros((len(SCENES), d))
+        W_s = None if P is None else np.zeros((len(SCENES), d))
         m_g, v_g = np.zeros(d), np.zeros(d)
-        m_s, v_s = np.zeros_like(W_s), np.zeros_like(W_s)
+        if P is not None:
+            m_s, v_s = np.zeros_like(W_s), np.zeros_like(W_s)
         b1, b2, eps = 0.9, 0.999, 1e-8
         self.history = []
 
         for ep in range(1, self.epochs + 1):
-            eff = w_g[None, :] + P @ W_s                      # (n, d)
-            s = np.einsum("nd,nd->n", Z, eff)
+            if P is None:
+                s = np.einsum("nd,d->n", Z, w_g)
+            else:
+                s = np.einsum("nd,nd->n", Z, w_g[None, :] + P @ W_s)
             margin = s[win] - s[lose]
             loss_pair = np.logaddexp(0.0, -margin).mean()
-            reg = 0.5 * self.l2 * (w_g @ w_g + (W_s * W_s).sum())
+            reg = 0.5 * self.l2 * (w_g @ w_g + (0 if W_s is None else (W_s * W_s).sum()))
             loss = loss_pair + reg
             self.history.append(float(loss))
 
@@ -169,12 +170,14 @@ class SceneConditionalRanker:
             np.add.at(coef, win, g)
             np.add.at(coef, lose, -g)
             dW_g = coef @ Z + self.l2 * w_g
-            dW_s = (coef[:, None] * P).T @ Z + self.l2 * W_s
 
             m_g = b1 * m_g + (1 - b1) * dW_g
             v_g = b2 * v_g + (1 - b2) * dW_g ** 2
             w_g -= self.lr * (m_g / (1 - b1 ** ep)) / (np.sqrt(v_g / (1 - b2 ** ep)) + eps)
 
+            if P is None:
+                continue
+            dW_s = (coef[:, None] * P).T @ Z + self.l2 * W_s
             m_s = b1 * m_s + (1 - b1) * dW_s
             v_s = b2 * v_s + (1 - b2) * dW_s ** 2
             W_s -= self.lr * (m_s / (1 - b1 ** ep)) / (np.sqrt(v_s / (1 - b2 ** ep)) + eps)
@@ -188,6 +191,8 @@ class SceneConditionalRanker:
             raise RuntimeError("模型尚未训练或未加载")
         Xm = self._matrix(X)
         Z = (Xm - self.mean) / self.std
+        if scene is None or self.w_scene is None:
+            return np.einsum("nd,d->n", Z, self.w_global)
         P = self._scene_matrix(scene, Z.shape[0])
         eff = self.w_global[None, :] + P @ self.w_scene
         return np.einsum("nd,nd->n", Z, eff)
@@ -198,6 +203,8 @@ class SceneConditionalRanker:
 
     def effective_weights(self) -> np.ndarray:
         """每个场景的实际权重矩阵 (场景数, 特征数)，用于画权重图。"""
+        if self.w_scene is None:
+            return np.tile(self.w_global, (len(SCENES), 1))
         return self.w_global[None, :] + self.w_scene
 
     def save(self, path: str):

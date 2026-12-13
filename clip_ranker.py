@@ -15,14 +15,14 @@ from PIL import Image, ImageOps
 from features import _gray, _laplacian, list_images, rank_table
 from image_tilt import tilt_penalty
 from prepare_candidates import load_preferences, preferred_candidate, resize_testa_image, save_candidate_jpeg
-from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker
+from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, EXPERIMENT_INPUTS, SCENES, SceneConditionalRanker
 from scene_classifier import get_classifier
 from split_dataset import visible_group_dirs
-from subject_features import edge_clutter, subject_framing, subject_motion_blur, subject_quality
-from train import build_pairs
+from subject_features import subject_motion_blur
 
 
 # 顺序为中心裁剪、完整画幅、全图清晰度。两种场景识别器共用同一张表。
+FIXED_WEIGHTS = (0.55, 0.25, 0.20)
 PRESETS = {
     "人像": (0.60, 0.15, 0.25),
     "水面": (0.45, 0.35, 0.20),
@@ -84,109 +84,66 @@ def _full_image_sharpness(image):
     return float(np.log10(1.0 + _laplacian(gray * 255.0).var()))
 
 
-def blend_scores(clip, full, subject, completeness):
-    """只在有可比较的可靠主体时，分出全图清晰度的10个百分点。"""
-    full_score = _standardize(full)
-    subject_score = full_score.copy()
-    usable = np.isfinite(subject)
-    if usable.sum() >= 2 and np.ptp(subject[usable]) > 1e-8:
-        values = subject[usable]
-        subject_score[usable] = ((values - values.mean()) / max(values.std(), 0.10)).clip(-2, 2)
-    else:
-        usable[:] = False
-    # 完整度使用绝对扣分上限，避免组内微小差异经标准化放大。
-    score = (0.475 * _standardize(clip) + 0.375 * full_score + 0.10 * subject_score
-             - 0.05 * (1.0 - completeness))
-    return score, usable
+def apply_penalties(scores, strengths, penalty_flags, contributions=None):
+    if penalty_flags is not None:
+        penalty_flags.update({name: values > 0 for name, values in strengths.items()})
+    penalty = np.minimum(1.0, sum(strengths.values()))
+    used = penalty > 0
+    if used.any():
+        scores = 0.95 * scores - 0.05 * penalty
+        if contributions is not None:
+            for values in contributions.values():
+                values *= 0.95
+            contributions["penalty"] = -0.05 * penalty
+    return scores, used
 
 
-def blend_composition(base, framing):
-    """对可信主体的过小占比和过窄边距分别施加至多2.5%的扣分。"""
-    geometry = np.asarray([item if item is not None else (np.nan, np.nan) for item in framing])
-    usable = np.isfinite(geometry).all(axis=1)
-    if usable.sum() < 2:
-        return base, np.zeros_like(usable)
-
-    area, margin = geometry[usable].T
-    area_penalty = 1.0 - np.minimum(area / 0.25, 1.0)
-    margin_penalty = 1.0 - np.minimum(margin / 0.05, 1.0)
-    scores = 0.95 * base
-    scores[usable] -= 0.025 * (area_penalty + margin_penalty)
-    return scores, usable
-
-
-def score_images(images, embeddings, model, *, ranking_input="clip", penalty_flags=None,
+def score_images(images, embeddings, model, *, ranking_input=None, penalty_flags=None,
                  scene_probs=None, score_details=None):
-    dual_view = ranking_input in DUAL_VIEW_INPUTS
-    if dual_view:
-        if ranking_input == "clip_scene_adaptive":
+    mode = ranking_input or model.ranking_input
+    if mode not in CLIP_RANKING_INPUTS:
+        raise ValueError(f"不支持的CLIP排序方式：{mode}")
+    dual = mode in DUAL_VIEW_INPUTS
+    center = model.predict_scores(embeddings[:, 0, :] if dual else embeddings, None)
+    if mode in EXPERIMENT_INPUTS:
+        from experiments.ablations import score_ablation
+        return score_ablation(images, center, mode, penalty_flags)
+
+    sharpness = np.asarray([_full_image_sharpness(image) for image in images])
+    floors = getattr(model, "two_candidate_score_floors", None) if len(images) == 2 else None
+    center_floor, sharpness_floor = floors or (0.0, 0.0)
+    center_z = _standardize(center, center_floor)
+    sharpness_z = _standardize(sharpness, sharpness_floor)
+    contributions = None
+    if dual:
+        if mode == "clip_scene_adaptive":
             if scene_probs is None:
                 scene_probs = group_scene_probs(get_classifier(), embeddings)
-            weights = adaptive_weights(scene_probs, model.scene_presets)
+            # 空场景表示显式关闭自适应，复用相同排序头做固定比例对照。
+            weights = FIXED_WEIGHTS if len(scene_probs) == 0 else adaptive_weights(scene_probs, model.scene_presets)
         else:
             weights = model.view_weights
-        full_embeddings = embeddings[:, 1, :]
-        embeddings = embeddings[:, 0, :]
-        ranking_input = "clip_motion_tilt"
-    clip = model.predict_scores(embeddings, None)
-    if ranking_input != "clip" and ranking_input in CLIP_RANKING_INPUTS:
-        full = np.asarray([_full_image_sharpness(image) for image in images])
-        floors = None
-        if ranking_input == "clip_motion_tilt" and len(images) == 2:
-            floors = getattr(model, "two_candidate_score_floors", None)
-        clip_floor, sharpness_floor = floors if floors is not None else (0.0, 0.0)
-        center_z = _standardize(clip, clip_floor)
-        sharpness_z = _standardize(full, sharpness_floor)
-        if dual_view:
-            full_model = model.full_frame_ranker
-            full_clip = full_model.predict_scores(full_embeddings, None)
-            full_floor = getattr(full_model, "two_candidate_score_floors", (0.0, 0.0))[0] if len(images) == 2 else 0.0
-            contributions = {
-                "center": weights[0] * center_z,
-                "full_frame": weights[1] * _standardize(full_clip, full_floor),
-                "sharpness": weights[2] * sharpness_z,
-            }
-            scores = sum(contributions.values())
-            if score_details is not None:
-                score_details["weights"] = dict(zip(contributions, map(float, weights)))
-                score_details["contributions"] = contributions
-        else:
-            clip_weight = getattr(model, "clip_weight", 0.5)
-            scores = clip_weight * center_z + (1 - clip_weight) * sharpness_z
-        used = np.zeros(len(images), dtype=bool)
-        if ranking_input == "clip_composition":
-            scores, used = blend_composition(scores, [subject_framing(image) for image in images])
-        elif ranking_input == "clip_edge_clutter":
-            clutter = np.asarray([edge_clutter(image) for image in images])
-            scores, used = 0.95 * scores - 0.05 * clutter, clutter > 0
-        elif ranking_input in ("clip_motion_blur", "clip_tilt", "clip_motion_tilt"):
-            strengths = {}
-            if ranking_input in ("clip_motion_blur", "clip_motion_tilt"):
-                strengths["motion_blur_penalized"] = np.asarray([subject_motion_blur(image) or 0.0 for image in images])
-            if ranking_input in ("clip_tilt", "clip_motion_tilt"):
-                strengths["tilt_penalized"] = np.asarray([tilt_penalty(image) for image in images])
-            if penalty_flags is not None:
-                penalty_flags.update({name: strength > 0 for name, strength in strengths.items()})
-            penalty = np.minimum(1.0, sum(strengths.values()))
-            used = penalty > 0
-            if used.any():
-                scores = 0.95 * scores - 0.05 * penalty
-                if dual_view and score_details is not None:
-                    for values in contributions.values():
-                        values *= 0.95
-                    contributions["penalty"] = -0.05 * penalty
-        return scores, used, np.ones(len(images))
+        full_model = model.full_frame_ranker
+        full = full_model.predict_scores(embeddings[:, 1, :], None)
+        full_floor = getattr(full_model, "two_candidate_score_floors", (0., 0.))[0] if len(images) == 2 else 0.
+        contributions = {
+            "center": weights[0] * center_z,
+            "full_frame": weights[1] * _standardize(full, full_floor),
+            "sharpness": weights[2] * sharpness_z,
+        }
+        scores = sum(contributions.values())
+        if score_details is not None:
+            score_details.update(weights=dict(zip(contributions, map(float, weights))), contributions=contributions)
+    else:
+        weight = getattr(model, "clip_weight", 0.5)
+        scores = weight * center_z + (1 - weight) * sharpness_z
 
-    full, subject, completeness = [], [], []
-    for image in images:
-        laplacian = _laplacian(_gray(np.asarray(image, dtype=np.float32)))
-        full.append(float(np.log10(1.0 + laplacian.var())))
-        local, coverage = subject_quality(image, laplacian)
-        subject.append(np.nan if local is None else local)
-        completeness.append(coverage)
-    completeness = np.asarray(completeness)
-    scores, usable = blend_scores(clip, np.asarray(full), np.asarray(subject), completeness)
-    return scores, usable, completeness
+    strengths = {
+        "motion_blur_penalized": np.asarray([subject_motion_blur(image) or 0.0 for image in images]),
+        "tilt_penalized": np.asarray([tilt_penalty(image) for image in images]),
+    }
+    scores, used = apply_penalties(scores, strengths, penalty_flags, contributions)
+    return scores, used, None
 
 
 def _fit_clip_ranker(embeddings, win, lose):
@@ -221,7 +178,7 @@ def _save_clip_ranker(model, out_model, *, ranking_input, clip_weight=0.5, full_
     print(f"CLIP候选排序模型：{out_model}")
 
 
-def train_clip_ranker(data_dir, out_model, *, ranking_input="clip", clip_weight=0.5, full_frame=False):
+def train_clip_ranker(data_dir, out_model, *, ranking_input="clip_scene_adaptive", clip_weight=0.5, full_frame=False):
     manifest = pd.read_csv(data_dir / "split_manifest.csv", dtype=str, keep_default_na=False)
     if manifest.group_id.duplicated().any():
         raise ValueError("划分清单包含重复组。")
@@ -238,6 +195,7 @@ def train_clip_ranker(data_dir, out_model, *, ranking_input="clip", clip_weight=
         raise ValueError("偏好对须覆盖划分清单中的全部训练组，且两端是不同的候选。")
     if not pairs.winner.eq(pairs.group_id.map(winners)).all():
         raise ValueError("偏好对的胜者必须与统一导出的选中图清单一致。")
+    from train import build_pairs
     win, lose = build_pairs(feats, pairs, SimpleNamespace(winner_col="winner", loser_col="loser"))
     if len(win) != len(pairs):
         raise ValueError("偏好对中有候选图未找到。")
@@ -296,7 +254,7 @@ def _fit_views(groups, win, lose, ranking_input):
         if ranking_input == "clip_scene_adaptive":
             model.scene_presets = PRESETS.copy()
         else:
-            model.view_weights = (0.55, 0.25, 0.20)
+            model.view_weights = FIXED_WEIGHTS
         return model
     model = _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
     if ranking_input == "clip_motion_tilt":
@@ -304,7 +262,7 @@ def _fit_views(groups, win, lose, ranking_input):
     return model
 
 
-def _fit_preference_groups(groups, *, ranking_input="clip"):
+def _fit_preference_groups(groups, *, ranking_input="clip_scene_adaptive"):
     win, lose = [], []
     offset = 0
     for group in groups:
@@ -317,7 +275,7 @@ def _fit_preference_groups(groups, *, ranking_input="clip"):
     return _fit_views(groups, win, lose, ranking_input)
 
 
-def cross_validate_groups(groups, *, ranking_input="clip", clip_weight=0.5):
+def cross_validate_groups(groups, *, ranking_input="clip_scene_adaptive", clip_weight=0.5):
     """留出整组，给每组生成一次仅由其余拍摄组训练后的排名。"""
     results = []
     for held_out in groups:
@@ -326,7 +284,7 @@ def cross_validate_groups(groups, *, ranking_input="clip", clip_weight=0.5):
         if ranking_input == "clip_motion_tilt":
             model.clip_weight = clip_weight
         penalty_flags = {}
-        scores, used, _ = score_images(held_out.images, held_out.embeddings, model,
+        scores, _, _ = score_images(held_out.images, held_out.embeddings, model,
                                        ranking_input=ranking_input, penalty_flags=penalty_flags)
         ranked = rank_table(pd.DataFrame({"image_name": held_out.names, "score": scores}))
         preferred_rank = ranked.loc[ranked.image_name.eq(held_out.preferred), "rank"].iloc[0]
@@ -339,16 +297,15 @@ def cross_validate_groups(groups, *, ranking_input="clip", clip_weight=0.5):
             "training_groups": len(training),
             "training_pairs": sum(len(group.names) - 1 for group in training),
         }
-        if ranking_input == "clip_composition":
-            row["composition_scored_images"] = int(used.sum())
-        elif ranking_input == "clip_edge_clutter":
-            row["edge_penalized_images"] = int(used.sum())
-        row.update({f"{name}_images": int(flags.sum()) for name, flags in penalty_flags.items()})
+        for name, flags in penalty_flags.items():
+            column = {"subject_composition_used": "composition_scored_images",
+                      "edge_clutter_penalized": "edge_penalized_images"}.get(name, f"{name}_images")
+            row[column] = int(flags.sum())
         results.append(row)
     return pd.DataFrame(results)
 
 
-def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="clip",
+def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="clip_scene_adaptive",
                              clip_weight=0.5, full_frame=False):
     groups = _load_prepared_groups(data_dir / "prepared", full_frame=full_frame,
                                    dual_view=ranking_input in DUAL_VIEW_INPUTS)
@@ -367,7 +324,7 @@ def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="
     _save_clip_ranker(model, out_model, ranking_input=ranking_input, clip_weight=clip_weight, full_frame=full_frame)
 
 
-def main():
+def main(*, experiment_options=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True, help="统一导出的训练数据目录")
     parser.add_argument("--out-model", type=Path, help="候选模型保存路径")
@@ -381,19 +338,11 @@ def main():
                       help="按每组CLIP场景概率融合双视角与清晰度，沿用拖影和倾斜扣分")
     mode.add_argument("--dual-view", dest="ranking_input", action="store_const", const="clip_dual_view",
                       help="中心裁剪CLIP、完整画幅CLIP和全图清晰度按55/25/20融合，沿用拖影和倾斜扣分")
-    mode.add_argument("--full-sharpness", dest="ranking_input", action="store_const", const="clip_full",
-                      help="CLIP和全图清晰度各占50%")
-    mode.add_argument("--composition", dest="ranking_input", action="store_const", const="clip_composition",
-                      help="低权重加入主体占比和边距")
-    mode.add_argument("--edge-clutter", dest="ranking_input", action="store_const", const="clip_edge_clutter",
-                      help="对局部突兀的画框边缘施加最多5%的扣分")
-    mode.add_argument("--motion-blur", dest="ranking_input", action="store_const", const="clip_motion_blur",
-                      help="对可靠主体内的明显方向性拖影施加最多5%的扣分")
-    mode.add_argument("--tilt", dest="ranking_input", action="store_const", const="clip_tilt",
-                      help="用较长的近水平或近垂直参照线检查倾斜，最多扣5%")
     mode.add_argument("--motion-tilt", dest="ranking_input", action="store_const", const="clip_motion_tilt",
-                      help="分别检查主体拖影和画面倾斜，两项合计最多扣5%")
-    parser.set_defaults(ranking_input="clip")
+                      help="分别检查主体拖影和画面倾斜，两项合计最多扣5%%")
+    if experiment_options:
+        experiment_options(mode)
+    parser.set_defaults(ranking_input="clip" if experiment_options else "clip_scene_adaptive")
     args = parser.parse_args()
     ranking_input = args.ranking_input
     if args.full_frame and ranking_input in DUAL_VIEW_INPUTS:

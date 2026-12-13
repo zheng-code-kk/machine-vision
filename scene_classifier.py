@@ -23,7 +23,7 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 import numpy as np
 import pandas as pd
 
-from features import is_image
+from features import image_groups
 from ranker import SCENES
 
 PROMPTS = {
@@ -59,22 +59,10 @@ SCENE_SCHEMA = hashlib.sha256(
 ).hexdigest()
 SCENE_METHODS = ("auto", "clip", "global", "heuristic")  # 保留旧参数heuristic作为global的别名
 UNKNOWN_SCENE = "未知"
-IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")  # 保留给旧代码引用，实际判定一律走 is_image()
 
 
 def list_groups(root: str, exclude_gt: bool = False):
-    """每组 -> (group_id, 图片文件名列表)。图片判定复用 features.is_image，大小写无关。"""
-    subdirs = [d for d in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, d))]
-    if subdirs:
-        out = []
-        for d in subdirs:
-            files = [f for f in sorted(os.listdir(os.path.join(root, d))) if is_image(f)]
-            if exclude_gt:
-                files = [f for f in files if f.lower() != "gt" + os.path.splitext(f)[1].lower()]
-            out.append((d, files))
-        return out
-    files = [f for f in sorted(os.listdir(root)) if is_image(f)]
-    return [(os.path.basename(os.path.abspath(root)), files)]
+    return [(group.name, names) for group, names in image_groups(root, exclude_gt)]
 
 
 class ClipSceneClassifier:
@@ -243,13 +231,12 @@ def classify_folder(image_dir: str, method: str = "auto", max_per_group: int = 6
                     use_cache: bool = True, *, model_name: str = "openai/clip-vit-base-patch32") -> pd.DataFrame:
     """对 image_dir 下每个子文件夹做场景识别，返回带 soft_label 的 DataFrame。"""
     rows = []
-    for gid, files in list_groups(image_dir, exclude_gt=True):
+    for group, files in image_groups(image_dir, exclude_gt=True):
         if not files:
             continue
+        gid = group.name
         sample = files[:max_per_group]
-        paths = [os.path.join(image_dir, gid, f) for f in sample]
-        if not os.path.isdir(os.path.join(image_dir, gid)):
-            paths = [os.path.join(image_dir, f) for f in sample]
+        paths = [str(group / name) for name in sample]
         probs, used = get_scene_probs(paths, method=method, model_name=model_name, use_cache=use_cache)
         scene = probs_to_scene(probs)
         rows.append({

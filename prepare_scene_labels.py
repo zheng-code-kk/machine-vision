@@ -7,7 +7,9 @@ import argparse
 import csv
 from pathlib import Path
 
+from project_paths import DATA_DIR, TESTA_DIR
 from ranker import SCENES
+from split_dataset import visible_group_dirs
 
 
 def parse_args() -> argparse.Namespace:
@@ -19,7 +21,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def group_ids(train_groups: Path) -> list[str]:
-    return sorted(p.name for p in train_groups.iterdir() if p.is_dir() and not p.name.startswith("."))
+    if train_groups.resolve() == TESTA_DIR.resolve():
+        with (DATA_DIR / "split_manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
+            selected = {row["group_id"] for row in csv.DictReader(stream) if row["split"] == "train"}
+        return sorted(group.name for group in visible_group_dirs(train_groups) if group.name in selected)
+    return sorted(group.name for group in visible_group_dirs(train_groups))
 
 
 def validate(path: Path, expected: list[str]) -> None:

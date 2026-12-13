@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from prepare_candidates import prepare_candidates
-from project_paths import DATA_DIR, ROOT_DIR
+from project_paths import ROOT_DIR
 from split_dataset import visible_group_dirs
 
 
@@ -21,7 +21,7 @@ def run(command: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="划分20组图片，生成可供小组模型使用的特征表和偏好对。")
     parser.add_argument("source", type=Path, help="包含20个原始组文件夹的目录")
-    parser.add_argument("output", nargs="?", type=Path, default=DATA_DIR, help="数据输出目录，默认是仓库下的data")
+    parser.add_argument("output", nargs="?", type=Path, default=ROOT_DIR / "data-local", help="生成到独立的data-local目录")
     parser.add_argument("--seed", type=int, default=2026, help="固定划分随机种子")
     parser.add_argument("--copy-mode", choices=("copy", "symlink"), default="copy")
     source_labels = parser.add_mutually_exclusive_group()
@@ -35,9 +35,9 @@ def main() -> None:
     py = sys.executable
     source = args.source
     preferences = []
+    if args.output.exists():
+        parser.error("请选择新的输出目录，避免覆盖现有划分与标注。")
     if args.preferences is not None or args.testa_gt:
-        if args.output.exists():
-            parser.error("统一导出需要一个新的输出目录，请指定output。")
         if len(visible_group_dirs(source)) != 20:
             parser.error("原图目录必须包含20个组文件夹。")
         prepared = args.output / "prepared"
@@ -52,10 +52,7 @@ def main() -> None:
     for split in ("train", "val"):
         images = str(args.output / f"{split}_groups")
         table = str(args.output / f"{split}_features.csv")
-        if preferences:
-            run([py, str(here / "features.py"), "--image-dir", images, "--out", table])
-        else:
-            run([py, str(here / "feature_extractor.py"), images, table])
+        run([py, str(here / "features.py"), "--image-dir", images, "--out", table])
     run([py, str(here / "make_pairs.py"), str(args.output / "train_features.csv"),
          str(args.output / "train_pairs.csv"), *preferences])
     run([py, str(here / "prepare_scene_labels.py"), str(args.output / "train_groups"),

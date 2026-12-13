@@ -11,11 +11,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 import pipeline
-from clip_ranker import CandidateGroup, blend_composition, blend_scores, cross_validate_groups, score_images
+from clip_ranker import CandidateGroup, cross_validate_groups, score_images
+from experiments.ablations import blend_composition, blend_scores, edge_clutter, subject_framing, subject_quality
 from features import _gray, _laplacian
 from image_tilt import estimate_tilt, tilt_penalty
 from ranker import SCENES
-from subject_features import edge_clutter, subject_framing, subject_motion_blur, subject_quality
+from subject_features import subject_motion_blur
 
 
 class SubjectRankingTest(unittest.TestCase):
@@ -92,7 +93,7 @@ class SubjectRankingTest(unittest.TestCase):
         with patch("clip_ranker._fit_clip_ranker", side_effect=fit) as fitted, patch(
             "clip_ranker.score_images", side_effect=score
         ):
-            results = cross_validate_groups(groups)
+            results = cross_validate_groups(groups, ranking_input="clip")
         self.assertEqual(fitted.call_count, 3)
         self.assertEqual(results.group_id.tolist(), ["A0", "A1", "A2"])
         self.assertEqual(results.preferred_rank.tolist(), [1, 1, 1])
@@ -152,7 +153,7 @@ class SubjectRankingTest(unittest.TestCase):
     def test_subject_framing_uses_bounding_box_and_nearest_normalized_edge(self):
         mask = np.zeros((80, 100), dtype=bool)
         mask[10:50, 5:55] = True
-        with patch("subject_features._foreground_mask", return_value=mask):
+        with patch("experiments.ablations._foreground_mask", return_value=mask):
             self.assertEqual(subject_framing(Image.new("RGB", (100, 80))), (0.25, 0.05))
 
     def test_edge_clutter_scores_a_border_patch_and_exempts_the_identified_subject(self):
@@ -166,7 +167,7 @@ class SubjectRankingTest(unittest.TestCase):
 
         foreground = np.zeros((160, 160), dtype=bool)
         foreground[:20, :20] = True
-        with patch("subject_features._foreground_mask", return_value=foreground):
+        with patch("experiments.ablations._foreground_mask", return_value=foreground):
             self.assertEqual(edge_clutter(corner), 0.0)
 
     def test_motion_blur_uses_directional_evidence_inside_the_subject(self):
@@ -193,12 +194,12 @@ class SubjectRankingTest(unittest.TestCase):
     def test_motion_score_caps_the_weight_and_preserves_the_baseline_with_no_evidence(self):
         model = SimpleNamespace(predict_scores=Mock(return_value=np.array([1.0, 3.0])))
         images = [Image.new("RGB", (24, 24), "#eeeeee")] * 2
-        with patch("clip_ranker.subject_motion_blur", side_effect=[1.0, None]):
+        with patch("experiments.ablations.subject_motion_blur", side_effect=[1.0, None]):
             scores, penalized, _ = score_images(images, None, model, ranking_input="clip_motion_blur")
         np.testing.assert_allclose(scores, [-0.525, 0.475])
         np.testing.assert_array_equal(penalized, [True, False])
 
-        with patch("clip_ranker.subject_motion_blur", side_effect=[None, 0.0]):
+        with patch("experiments.ablations.subject_motion_blur", side_effect=[None, 0.0]):
             scores, penalized, _ = score_images(images, None, model, ranking_input="clip_motion_blur")
         np.testing.assert_allclose(scores, [-0.5, 0.5])
         self.assertFalse(penalized.any())
@@ -223,11 +224,11 @@ class SubjectRankingTest(unittest.TestCase):
     def test_tilt_score_caps_the_penalty_and_leaves_neutral_groups_at_50_50(self):
         model = SimpleNamespace(predict_scores=Mock(return_value=np.array([1.0, 3.0])))
         images = [Image.new("RGB", (24, 24), "#eeeeee")] * 2
-        with patch("clip_ranker.tilt_penalty", side_effect=[1.0, 0.0]):
+        with patch("experiments.ablations.tilt_penalty", side_effect=[1.0, 0.0]):
             scores, penalized, _ = score_images(images, None, model, ranking_input="clip_tilt")
         np.testing.assert_allclose(scores, [-0.525, 0.475])
         np.testing.assert_array_equal(penalized, [True, False])
-        with patch("clip_ranker.tilt_penalty", side_effect=[0.0, 0.0]):
+        with patch("experiments.ablations.tilt_penalty", side_effect=[0.0, 0.0]):
             scores, penalized, _ = score_images(images, None, model, ranking_input="clip_tilt")
         np.testing.assert_allclose(scores, [-0.5, 0.5])
         self.assertFalse(penalized.any())
@@ -314,7 +315,7 @@ class SubjectRankingTest(unittest.TestCase):
             checkpoint = group / "model.pkl"
             checkpoint.touch()
             with patch.object(pipeline, "get_models", return_value=(classifier, model)), patch(
-                "clip_ranker.subject_quality"
+                "experiments.ablations.subject_quality"
             ) as quality:
                 result = pipeline.run_pipeline(group, checkpoint, llava_model=None)
         quality.assert_not_called()
