@@ -19,6 +19,57 @@ from subject_features import edge_clutter, subject_framing, subject_motion_blur,
 
 
 class SubjectRankingTest(unittest.TestCase):
+    def test_dual_view_fuses_separate_floors_and_applies_penalty_once(self):
+        def predict(inputs, scene):
+            return inputs[:, 0]
+
+        model = SimpleNamespace(
+            predict_scores=predict, two_candidate_score_floors=(2.0, 4.0),
+            full_frame_ranker=SimpleNamespace(predict_scores=predict, two_candidate_score_floors=(8.0, 4.0)),
+            view_weights=(0.55, 0.25, 0.20),
+        )
+        embeddings = np.array([[[1.0], [-2.0]], [[-1.0], [2.0]]])
+        with patch("clip_ranker._full_image_sharpness", side_effect=[6.0, 0.0]), patch(
+            "clip_ranker.subject_motion_blur", side_effect=[0.8, None]
+        ), patch("clip_ranker.tilt_penalty", side_effect=[0.5, 0.0]):
+            scores, used, _ = score_images([None, None], embeddings, model, ranking_input="clip_dual_view")
+        base = 0.55 * 0.5 - 0.25 * 0.25 + 0.20 * 0.75
+        np.testing.assert_allclose(scores, [0.95 * base - 0.05, -0.95 * base])
+        np.testing.assert_array_equal(used, [True, False])
+
+    def test_full_frame_pipeline_keeps_edges_and_scores_unpadded_images(self):
+        classifier = Mock()
+        processor = classifier.processor.image_processor
+        processor.crop_size = {"height": 224, "width": 224}
+        processor.image_mean = (0.5, 0.5, 0.5)
+        classifier.encode_images.return_value.cpu.return_value.numpy.return_value = np.zeros((2, 512))
+        classifier.probabilities_from_embeddings.return_value = np.ones((2, len(SCENES)))
+        model = SimpleNamespace(ranking_input="clip_motion_tilt", full_frame=True, clip_weight=0.8,
+                                predict_scores=Mock(return_value=np.array([1.0, 0.0])))
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            wide = Image.new("RGB", (224, 112), "white")
+            wide.paste("red", (0, 0, 12, 112))
+            wide.paste("blue", (212, 0, 224, 112))
+            wide.save(folder / "a.png")
+            wide.transpose(Image.Transpose.ROTATE_90).save(folder / "b.png")
+            checkpoint = folder / "model.pkl"
+            checkpoint.touch()
+            with patch.object(pipeline, "get_models", return_value=(classifier, model)), patch(
+                "clip_ranker._full_image_sharpness", side_effect=[0.0, 1.0]
+            ) as sharpness, patch("clip_ranker.subject_motion_blur", return_value=None), patch(
+                "clip_ranker.tilt_penalty", return_value=0.0
+            ):
+                result = pipeline.run_pipeline(folder, checkpoint, prepared=True)
+        wide_input, tall_input = classifier.encode_images.call_args.args[0]
+        self.assertEqual(wide_input.size, (224, 224))
+        self.assertEqual(wide_input.getpixel((0, 112)), (255, 0, 0))
+        self.assertEqual(wide_input.getpixel((223, 112)), (0, 0, 255))
+        self.assertEqual(wide_input.getpixel((112, 0)), (128, 128, 128))
+        self.assertEqual(tall_input.getpixel((0, 112)), (128, 128, 128))
+        self.assertEqual([call.args[0].size for call in sharpness.call_args_list], [(224, 112), (112, 224)])
+        np.testing.assert_allclose([row["score"] for row in result["raw_scores"]], [0.6, -0.6])
+
     def test_leave_one_group_out_excludes_all_images_and_pairs_of_the_held_out_group(self):
         groups = [
             CandidateGroup(f"A{index}", ["low.jpg", "chosen.jpg"], "chosen.jpg", [],

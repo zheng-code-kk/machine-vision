@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +32,23 @@ def load_candidate_image(path, *, prepared):
         buffer.seek(0)
         with Image.open(buffer) as image:
             return image.convert("RGB")
+
+
+def encode_candidates(classifier, images, *, full_frame=False, dual_view=False):
+    """只给CLIP输入补边，清晰度和倾斜等指标始终使用原画幅。"""
+    if full_frame or dual_view:
+        processor = (classifier.pil_processor if dual_view else classifier.processor).image_processor
+        size = processor.crop_size
+        target = (size["width"], size["height"])
+        padding = tuple(round(value * 255) for value in processor.image_mean)
+        padded = [ImageOps.pad(image, target, method=Image.Resampling.BICUBIC, color=padding)
+                  for image in images]
+        if dual_view:
+            center = classifier.encode_images(images, processor=classifier.pil_processor)
+            full = classifier.encode_images(padded, processor=classifier.pil_processor)
+            return classifier.torch.stack((center, full), dim=1)
+        images = padded
+    return classifier.encode_images(images)
 
 
 def _standardize(scores, minimum_std=0.0):
@@ -75,6 +92,11 @@ def blend_composition(base, framing):
 
 
 def score_images(images, embeddings, model, *, ranking_input="clip", penalty_flags=None):
+    dual_view = ranking_input == "clip_dual_view"
+    if dual_view:
+        full_embeddings = embeddings[:, 1, :]
+        embeddings = embeddings[:, 0, :]
+        ranking_input = "clip_motion_tilt"
     clip = model.predict_scores(embeddings, None)
     if ranking_input != "clip" and ranking_input in CLIP_RANKING_INPUTS:
         full = np.asarray([_full_image_sharpness(image) for image in images])
@@ -82,7 +104,18 @@ def score_images(images, embeddings, model, *, ranking_input="clip", penalty_fla
         if ranking_input == "clip_motion_tilt" and len(images) == 2:
             floors = getattr(model, "two_candidate_score_floors", None)
         clip_floor, sharpness_floor = floors if floors is not None else (0.0, 0.0)
-        scores = 0.50 * _standardize(clip, clip_floor) + 0.50 * _standardize(full, sharpness_floor)
+        center_z = _standardize(clip, clip_floor)
+        sharpness_z = _standardize(full, sharpness_floor)
+        if dual_view:
+            full_model = model.full_frame_ranker
+            full_clip = full_model.predict_scores(full_embeddings, None)
+            full_floor = getattr(full_model, "two_candidate_score_floors", (0.0, 0.0))[0] if len(images) == 2 else 0.0
+            center_weight, full_weight, sharpness_weight = model.view_weights
+            scores = (center_weight * center_z + full_weight * _standardize(full_clip, full_floor)
+                      + sharpness_weight * sharpness_z)
+        else:
+            clip_weight = getattr(model, "clip_weight", 0.5)
+            scores = clip_weight * center_z + (1 - clip_weight) * sharpness_z
         used = np.zeros(len(images), dtype=bool)
         if ranking_input == "clip_composition":
             scores, used = blend_composition(scores, [subject_framing(image) for image in images])
@@ -133,8 +166,11 @@ def _calibrate_two_candidate_scores(model, groups):
         model.two_candidate_score_floors = (float(np.median(clip_stds)), float(np.median(sharpness_stds)))
 
 
-def _save_clip_ranker(model, out_model, *, ranking_input):
+def _save_clip_ranker(model, out_model, *, ranking_input, clip_weight=0.5, full_frame=False):
     model.ranking_input = ranking_input
+    if ranking_input != "clip_dual_view":
+        model.clip_weight = clip_weight
+        model.full_frame = full_frame
     out_model.parent.mkdir(parents=True, exist_ok=True)
     model.save(out_model)
     floors = getattr(model, "two_candidate_score_floors", None)
@@ -144,7 +180,7 @@ def _save_clip_ranker(model, out_model, *, ranking_input):
     print(f"CLIP候选排序模型：{out_model}")
 
 
-def train_clip_ranker(data_dir, out_model, *, ranking_input="clip"):
+def train_clip_ranker(data_dir, out_model, *, ranking_input="clip", clip_weight=0.5, full_frame=False):
     manifest = pd.read_csv(data_dir / "split_manifest.csv", dtype=str, keep_default_na=False)
     if manifest.group_id.duplicated().any():
         raise ValueError("划分清单包含重复组。")
@@ -166,18 +202,15 @@ def train_clip_ranker(data_dir, out_model, *, ranking_input="clip"):
         raise ValueError("偏好对中有候选图未找到。")
 
     classifier = get_classifier()
-    embeddings = []
-    calibration_groups = []
+    training = []
     for group, names in candidates.items():
         images = [load_candidate_image(data_dir / "train_groups" / group / name, prepared=True) for name in names]
-        encoded = classifier.encode_images(images).cpu().numpy()
-        embeddings.append(encoded)
-        if ranking_input == "clip_motion_tilt" and len(names) == 2:
-            calibration_groups.append(CandidateGroup(group, names, winners[group], images, encoded))
-    model = _fit_clip_ranker(np.vstack(embeddings), win, lose)
-    _calibrate_two_candidate_scores(model, calibration_groups)
+        encoded = encode_candidates(classifier, images, full_frame=full_frame,
+                                    dual_view=ranking_input == "clip_dual_view").cpu().numpy()
+        training.append(CandidateGroup(group, names, winners[group], images, encoded))
+    model = _fit_views(training, win, lose, ranking_input)
     print(f"训练集：{len(groups)}组，{len(feats)}张图，{len(win)}条偏好对")
-    _save_clip_ranker(model, out_model, ranking_input=ranking_input)
+    _save_clip_ranker(model, out_model, ranking_input=ranking_input, clip_weight=clip_weight, full_frame=full_frame)
 
 
 @dataclass
@@ -189,7 +222,7 @@ class CandidateGroup:
     embeddings: np.ndarray
 
 
-def _load_prepared_groups(prepared_dir):
+def _load_prepared_groups(prepared_dir, *, full_frame=False, dual_view=False):
     folders = visible_group_dirs(prepared_dir / "groups")
     preferences = load_preferences(prepared_dir / "preferences.csv")
     if set(preferences) != {folder.name for folder in folders} or len(folders) < 2:
@@ -207,9 +240,24 @@ def _load_prepared_groups(prepared_dir):
     groups = []
     for folder, names, preferred in candidates:
         images = [load_candidate_image(folder / name, prepared=True) for name in names]
-        embeddings = classifier.encode_images(images).cpu().numpy()
+        embeddings = encode_candidates(classifier, images, full_frame=full_frame, dual_view=dual_view).cpu().numpy()
         groups.append(CandidateGroup(folder.name, names, preferred, images, embeddings))
     return groups
+
+
+def _fit_views(groups, win, lose, ranking_input):
+    if ranking_input == "clip_dual_view":
+        # 两个排序头共享同一折的偏好对，各自拟合特征标准化和双候选分数下限。
+        center = [replace(group, embeddings=group.embeddings[:, 0, :]) for group in groups]
+        full = [replace(group, embeddings=group.embeddings[:, 1, :]) for group in groups]
+        model = _fit_views(center, win, lose, "clip_motion_tilt")
+        model.full_frame_ranker = _fit_views(full, win, lose, "clip_motion_tilt")
+        model.view_weights = (0.55, 0.25, 0.20)
+        return model
+    model = _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
+    if ranking_input == "clip_motion_tilt":
+        _calibrate_two_candidate_scores(model, groups)
+    return model
 
 
 def _fit_preference_groups(groups, *, ranking_input="clip"):
@@ -222,18 +270,17 @@ def _fit_preference_groups(groups, *, ranking_input="clip"):
                 win.append(offset + winner)
                 lose.append(offset + index)
         offset += len(group.names)
-    model = _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
-    if ranking_input == "clip_motion_tilt":
-        _calibrate_two_candidate_scores(model, groups)
-    return model
+    return _fit_views(groups, win, lose, ranking_input)
 
 
-def cross_validate_groups(groups, *, ranking_input="clip"):
+def cross_validate_groups(groups, *, ranking_input="clip", clip_weight=0.5):
     """留出整组，给每组生成一次仅由其余拍摄组训练后的排名。"""
     results = []
     for held_out in groups:
         training = [group for group in groups if group.group_id != held_out.group_id]
         model = _fit_preference_groups(training, ranking_input=ranking_input)
+        if ranking_input == "clip_motion_tilt":
+            model.clip_weight = clip_weight
         penalty_flags = {}
         scores, used, _ = score_images(held_out.images, held_out.embeddings, model,
                                        ranking_input=ranking_input, penalty_flags=penalty_flags)
@@ -257,9 +304,11 @@ def cross_validate_groups(groups, *, ranking_input="clip"):
     return pd.DataFrame(results)
 
 
-def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="clip"):
-    groups = _load_prepared_groups(data_dir / "prepared")
-    results = cross_validate_groups(groups, ranking_input=ranking_input)
+def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="clip",
+                             clip_weight=0.5, full_frame=False):
+    groups = _load_prepared_groups(data_dir / "prepared", full_frame=full_frame,
+                                   dual_view=ranking_input == "clip_dual_view")
+    results = cross_validate_groups(groups, ranking_input=ranking_input, clip_weight=clip_weight)
     cv_results.parent.mkdir(parents=True, exist_ok=True)
     results.to_csv(cv_results, index=False, encoding="utf-8-sig")
     total = len(results)
@@ -271,7 +320,7 @@ def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="
 
     model = _fit_preference_groups(groups, ranking_input=ranking_input)
     print(f"最终训练：{len(groups)}组，{sum(len(group.names) - 1 for group in groups)}条偏好对")
-    _save_clip_ranker(model, out_model, ranking_input=ranking_input)
+    _save_clip_ranker(model, out_model, ranking_input=ranking_input, clip_weight=clip_weight, full_frame=full_frame)
 
 
 def main():
@@ -280,7 +329,12 @@ def main():
     parser.add_argument("--out-model", type=Path, help="候选模型保存路径")
     parser.add_argument("--cross-validate", action="store_true", help="对prepared中的全部拍摄组做留一组交叉验证并重训")
     parser.add_argument("--cv-results", type=Path, help="留一组交叉验证明细CSV路径")
+    parser.add_argument("--clip-weight", type=float, default=0.5,
+                        help="配合--motion-tilt指定CLIP占比，余下为全图清晰度")
+    parser.add_argument("--full-frame", action="store_true", help="CLIP输入等比缩放并补边，保留完整画幅")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dual-view", dest="ranking_input", action="store_const", const="clip_dual_view",
+                      help="中心裁剪CLIP、完整画幅CLIP和全图清晰度按55/25/20融合，沿用拖影和倾斜扣分")
     mode.add_argument("--full-sharpness", dest="ranking_input", action="store_const", const="clip_full",
                       help="CLIP和全图清晰度各占50%")
     mode.add_argument("--composition", dest="ranking_input", action="store_const", const="clip_composition",
@@ -296,20 +350,33 @@ def main():
     parser.set_defaults(ranking_input="clip")
     args = parser.parse_args()
     ranking_input = args.ranking_input
+    if args.full_frame and ranking_input == "clip_dual_view":
+        parser.error("--dual-view已包含完整画幅，不能同时指定--full-frame")
+    if not 0 <= args.clip_weight <= 1:
+        parser.error("--clip-weight必须在0和1之间")
+    if args.clip_weight != 0.5 and ranking_input != "clip_motion_tilt":
+        parser.error("自定义--clip-weight须配合--motion-tilt使用")
+    options = dict(ranking_input=ranking_input, clip_weight=args.clip_weight, full_frame=args.full_frame)
     model_name = "rank_model_clip_subject" if ranking_input == "clip" else f"rank_model_{ranking_input}"
+    suffix = ""
+    if args.clip_weight != 0.5:
+        suffix += f"_w{args.clip_weight:g}"
+    if args.full_frame:
+        suffix += "_full_frame"
+    model_name += suffix
     try:
         if args.cross_validate:
             out_model = args.out_model or args.data_dir / f"{model_name}_all_groups.pkl"
             cv_name = "leave_one_group_out.csv" if ranking_input == "clip" else f"leave_one_group_out_{ranking_input}.csv"
-            cv_results = args.cv_results or args.data_dir / cv_name
+            cv_results = args.cv_results or args.data_dir / f"{Path(cv_name).stem}{suffix}.csv"
             if out_model.resolve() == cv_results.resolve():
                 parser.error("模型和交叉验证明细须使用不同的文件路径。")
-            cross_validate_and_train(args.data_dir, out_model, cv_results, ranking_input=ranking_input)
+            cross_validate_and_train(args.data_dir, out_model, cv_results, **options)
         else:
             if args.cv_results is not None:
                 parser.error("--cv-results与--cross-validate配合使用。")
             out_model = args.out_model or args.data_dir / f"{model_name}.pkl"
-            train_clip_ranker(args.data_dir, out_model, ranking_input=ranking_input)
+            train_clip_ranker(args.data_dir, out_model, **options)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

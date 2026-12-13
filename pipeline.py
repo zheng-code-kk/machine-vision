@@ -44,11 +44,14 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
     use_clip = ranking_input in CLIP_RANKING_INPUTS
     penalty_flags = {}
     if use_clip:
-        from clip_ranker import load_candidate_image, score_images
+        from clip_ranker import encode_candidates, load_candidate_image, score_images
 
         images = [load_candidate_image(path, prepared=prepared) for path in image_paths]
-        embeddings = clf.encode_images(images)
-        probs = clf.probabilities_from_embeddings(embeddings).mean(axis=0)
+        dual_view = ranking_input == "clip_dual_view"
+        embeddings = encode_candidates(clf, images, full_frame=getattr(model, "full_frame", False),
+                                       dual_view=dual_view)
+        scene_embeddings = embeddings[:, 0, :] if dual_view else embeddings
+        probs = clf.probabilities_from_embeddings(scene_embeddings).mean(axis=0)
         scores, subject_used, completeness = score_images(
             images, embeddings.cpu().numpy(), model, ranking_input=ranking_input, penalty_flags=penalty_flags
         )
@@ -84,7 +87,10 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
     best_image_path = results[0]["image_path"]
     top3_images = [res["image_path"] for res in results[:3]]
 
-    if ranking_input == "clip_motion_tilt":
+    if ranking_input == "clip_dual_view":
+        explanation = (f"推荐保留{results[0]['image_name']}。"
+                       "排序结合中心裁剪、完整画幅的CLIP选片分和全图清晰度，并检查主体拖影与画面倾斜。")
+    elif ranking_input == "clip_motion_tilt":
         explanation = (f"推荐保留{results[0]['image_name']}。"
                        "排序以CLIP选片分和全图清晰度为主，主体拖影和画面倾斜各自有可靠依据时才扣分。")
     elif ranking_input == "clip_tilt":

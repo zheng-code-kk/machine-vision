@@ -3,7 +3,7 @@
 同一场景的一组照片里，自动判断场景类型，并给每张图打一个“值得保留”的分数。
 本项目只负责 **A：算法模型**，数据（B）与集成（C）在各自部分完成。
 
-> 仓库已包含真实训练数据和排序模型。训练与验证按`data/split_manifest.csv`分组，交接说明见[A部分说明](A部分说明.md)。
+> 仓库已包含训练数据和排序模型。推荐使用仅在`testA`上训练的双视角CLIP模型，交接说明见[A部分说明](A部分说明.md)。
 
 ## 目录
 
@@ -22,23 +22,34 @@
 ## 安装
 
 ```bash
-pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple
+python -m pip install -r requirements.txt -r requirements-clip.txt
 ```
 
 CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_ENDPOINT`），首次运行约 600 MB。
-CLIP不可用时只使用全局排序权重，`method`记录为`global`。可以用`--method global`显式跳过场景识别。
+双视角模型需要CLIP编码器。历史手工特征模型可以用`--method global`跳过场景识别。
 
 ## 快速开始
 
 ### B集选片
 
-仓库中的组合模型用`testA`和`testC`共42组训练。基础分为CLIP排序分与全图清晰度各占50%，拖影和倾斜分别在具备可靠依据时触发扣分，合计最多扣5%。
+双视角模型仅用`testA`的20组、119张图和99条偏好对训练。中心裁剪CLIP占55%，等比缩放并补边的完整画幅CLIP占25%，全图清晰度占20%。融合后统一检查拖影和倾斜，合计最多扣5%。
 
 ```bash
-python app.py --model rank_model_clip_motion_tilt_all_groups.pkl
+python app.py --model rank_model_clip_dual_view_all_groups.pkl
 ```
 
-将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。A＋C留一组交叉验证的Top-1为27/42（64.29%），Top-3为40/42（95.24%）。[A集单独训练的历史明细](results/leave_one_group_out_motion_tilt.csv)
+将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。请显式指定上述模型路径，省略`--model`会加载历史模型。
+
+### 复现双视角模型
+
+在仓库根目录运行以下命令，使用独立的导出目录，避免混入其他拍摄组。
+
+```bash
+python prepare_candidates.py testA data-dual/prepared --testa-gt
+python clip_ranker.py --data-dir data-dual --dual-view --cross-validate --out-model rank_model_clip_dual_view_all_groups.pkl --cv-results results/leave_one_group_out_clip_dual_view.csv
+```
+
+`testA`留一组交叉验证的Top-1为15/20（75%），Top-3为18/20（90%），人工选中图平均排在第1.60名。[查看每组预测和名次](results/leave_one_group_out_clip_dual_view.csv)。融合比例通过同一批数据比较选定，成绩仅供模型选择参考。此前用A＋C共42组训练的`rank_model_clip_motion_tilt_all_groups.pkl`保留用于对照。
 
 ### 历史15＋5对照
 
@@ -184,8 +195,8 @@ s(x)=\mathbf{w}_{\text{global}}^{\top}\mathbf{x}+\sum_{s} p_s\,\mathbf{w}_s^{\to
 
 ## 评测口径
 
-- CLIP组合模型在A＋C的42组上做留一组交叉验证。每轮用41个训练组拟合特征标准化、排序权重和双候选组的分数下限。
-- 用全部42组重训的模型供B集推理。B集照片按原分组送入模型，结果保留原文件名。
+- 每轮留出`testA`的一个完整拍摄组，用其余19组分别拟合两个视角的特征标准化参数和排序权重。仅对双候选组使用训练折估计的分数标准差下限。
+- 交叉验证后用全部20组重训，供B集推理。`testC`不参与本次训练或验证。
 - 历史手工特征模型的15＋5划分由`data/split_manifest.csv`记录。
 
 ## 已知限制

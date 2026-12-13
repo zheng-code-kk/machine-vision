@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import pickle
+from functools import cached_property
 
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
@@ -83,6 +84,7 @@ class ClipSceneClassifier:
 
         self.torch = torch
         self.device = device
+        self.model_name = model_name
         self.model = CLIPModel.from_pretrained(model_name).to(device).eval()
         self.processor = CLIPProcessor.from_pretrained(model_name)
         self.prompt_embeds, self.prompt_owner = self._encode_prompts()
@@ -116,12 +118,21 @@ class ClipSceneClassifier:
             embeds = self._normalize(self._as_tensor(self.model.get_text_features(**inputs)))
         return embeds, np.asarray(owner)
 
-    def encode_images(self, images):
+    @cached_property
+    def pil_processor(self):
+        # 双视角训练和推理都使用同一PIL预处理，避免环境中安装torchvision后切换后端。
+        from transformers import CLIPProcessor, __version__
+        options = {"backend": "pil"} if int(__version__.split(".")[0]) >= 5 else {"use_fast": False}
+        return CLIPProcessor.from_pretrained(self.model_name, **options)
+
+    def encode_images(self, images, *, processor=None):
         torch = self.torch
+        if processor is None:
+            processor = self.processor
         batches = []
         with torch.no_grad():
             for start in range(0, len(images), 8):
-                inputs = self.processor(images=images[start:start + 8], return_tensors="pt").to(self.device)
+                inputs = processor(images=images[start:start + 8], return_tensors="pt").to(self.device)
                 batches.append(self._normalize(self._as_tensor(self.model.get_image_features(**inputs))))
         return torch.cat(batches)
 
