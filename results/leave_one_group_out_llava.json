@@ -1,0 +1,1053 @@
+{
+  "dataset": "testA",
+  "groups": 20,
+  "photos": 119,
+  "validation": "Leave one group out, 19 training groups per fold, dual-view CLIP 55/25/20",
+  "model": "llava-hf/llava-onevision-qwen2-0.5b-ov-hf",
+  "device": "Apple MPS float16",
+  "code_sha256": {
+    "llava_reranker.py": "68a8f990813dc1b30e737e42556e57ac9a88f7caeace28d2f5c457b174c20d24",
+    "clip_ranker.py": "e122796afd91cad93c479f7ac52bf8940d1fbe7d0de71fd736fa369354995124",
+    "prepare_candidates.py": "7978262c928ee54a8289373e7bcb2a8ecd58ae8bd4190427126458a2c3062fb2"
+  },
+  "baseline": {
+    "top1_hits": 15,
+    "top3_hits": 18
+  },
+  "original": {
+    "top1_hits": 15,
+    "top3_hits": 18,
+    "raw_top1_hits": 15,
+    "raw_choices": {
+      "1": 20
+    },
+    "status_counts": {
+      "applied": 18,
+      "fallback": 2
+    },
+    "fallback_groups": [
+      "A16",
+      "A20"
+    ],
+    "changed": [],
+    "corrections": [],
+    "regressions": [],
+    "inference_seconds": 79.88
+  },
+  "rotated": {
+    "top1_hits": 3,
+    "top3_hits": 18,
+    "raw_top1_hits": 2,
+    "raw_choices": {
+      "1": 20
+    },
+    "status_counts": {
+      "applied": 19,
+      "fallback": 1
+    },
+    "fallback_groups": [
+      "A20"
+    ],
+    "changed": [
+      "A01",
+      "A02",
+      "A03",
+      "A04",
+      "A05",
+      "A06",
+      "A07",
+      "A08",
+      "A09",
+      "A10",
+      "A11",
+      "A12",
+      "A13",
+      "A14",
+      "A15",
+      "A16",
+      "A17",
+      "A18",
+      "A19"
+    ],
+    "corrections": [
+      "A02",
+      "A08"
+    ],
+    "regressions": [
+      "A01",
+      "A03",
+      "A04",
+      "A06",
+      "A09",
+      "A10",
+      "A11",
+      "A12",
+      "A13",
+      "A14",
+      "A16",
+      "A17",
+      "A18",
+      "A19"
+    ],
+    "inference_seconds": 108.43
+  },
+  "order_check": "Move the first image to the last position. On fallback, retain the original CLIP winner.",
+  "same_raw_pick": 0,
+  "same_final_pick": 1,
+  "details": [
+    {
+      "fold": {
+        "group": "A01",
+        "total": 7,
+        "top": [
+          "img_0007.jpg",
+          "img_0006.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0007.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A01",
+        "board": [
+          "img_0007.jpg",
+          "img_0006.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The red boat in the foreground is closer to the viewer than the blue boat in the background.",
+        "status": "applied",
+        "reason": "The red boat in the foreground is closer to the viewer than the blue boat in the background.",
+        "choice": 1,
+        "selected": "img_0007.jpg",
+        "seconds": 7.72,
+        "raw_choice": 1,
+        "raw_pick": "img_0007.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A01",
+        "board": [
+          "img_0006.jpg",
+          "img_0001.jpg",
+          "img_0007.jpg"
+        ],
+        "raw": "1: The red boat in the foreground is closer to the viewer than the blue boat in the background.",
+        "status": "applied",
+        "reason": "The red boat in the foreground is closer to the viewer than the blue boat in the background.",
+        "choice": 1,
+        "selected": "img_0006.jpg",
+        "seconds": 4.29,
+        "raw_choice": 1,
+        "raw_pick": "img_0006.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A02",
+        "total": 5,
+        "top": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0002.jpg"
+        ],
+        "gt": "img_0003.jpg",
+        "gt_rank": 2,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A02",
+        "board": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The sailboat is closer to the shore.",
+        "status": "applied",
+        "reason": "The sailboat is closer to the shore.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 3.2,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": false
+      },
+      "rotated": {
+        "group": "A02",
+        "board": [
+          "img_0003.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The sailboat is closer to the shore.",
+        "status": "applied",
+        "reason": "The sailboat is closer to the shore.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 3.11,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": true
+      }
+    },
+    {
+      "fold": {
+        "group": "A03",
+        "total": 2,
+        "top": [
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A03",
+        "board": [
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The trees are more visible in the second photo.",
+        "status": "applied",
+        "reason": "The trees are more visible in the second photo.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 3.22,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A03",
+        "board": [
+          "img_0001.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The trees are more visible in the second photo.",
+        "status": "applied",
+        "reason": "The trees are more visible in the second photo.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 3.27,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A04",
+        "total": 7,
+        "top": [
+          "img_0003.jpg",
+          "img_0007.jpg",
+          "img_0006.jpg"
+        ],
+        "gt": "img_0003.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A04",
+        "board": [
+          "img_0003.jpg",
+          "img_0007.jpg",
+          "img_0006.jpg"
+        ],
+        "raw": "1: The plane is facing the camera.",
+        "status": "applied",
+        "reason": "The plane is facing the camera.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 3.24,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A04",
+        "board": [
+          "img_0007.jpg",
+          "img_0006.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The plane is facing the camera. 2: The plane is facing the left side of the image. 3: The plane is facing the right side of the image.",
+        "status": "applied",
+        "reason": "The plane is facing the camera. 2: The plane is facing the left side of the image. 3: The plane is facing the right side of the image.",
+        "choice": 1,
+        "selected": "img_0007.jpg",
+        "seconds": 6.3,
+        "raw_choice": 1,
+        "raw_pick": "img_0007.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A05",
+        "total": 7,
+        "top": [
+          "img_0001.jpg",
+          "img_0004.jpg",
+          "img_0003.jpg"
+        ],
+        "gt": "img_0003.jpg",
+        "gt_rank": 3,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A05",
+        "board": [
+          "img_0001.jpg",
+          "img_0004.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The first photo has a clear reflection on the water, while the second photo has a clear reflection on the water but no clear reflection on the sky.",
+        "status": "applied",
+        "reason": "The first photo has a clear reflection on the water, while the second photo has a clear reflection on the water but no clear reflection on the sky.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 3.75,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": false
+      },
+      "rotated": {
+        "group": "A05",
+        "board": [
+          "img_0004.jpg",
+          "img_0003.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The first photo has a clear reflection on the water, while the second photo has a clear reflection on the water but no clear reflection on the sky.",
+        "status": "applied",
+        "reason": "The first photo has a clear reflection on the water, while the second photo has a clear reflection on the water but no clear reflection on the sky.",
+        "choice": 1,
+        "selected": "img_0004.jpg",
+        "seconds": 6.76,
+        "raw_choice": 1,
+        "raw_pick": "img_0004.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A06",
+        "total": 6,
+        "top": [
+          "img_0001.jpg",
+          "img_0006.jpg",
+          "img_0005.jpg"
+        ],
+        "gt": "img_0001.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A06",
+        "board": [
+          "img_0001.jpg",
+          "img_0006.jpg",
+          "img_0005.jpg"
+        ],
+        "raw": "1: The first photo has a clear and sharp focus on the mosque, while the second photo has a slightly blurred background, which is a common effect when using a shallow depth of field. The third photo has a very low resolution and is blurry, which is a result of poor focus and camera movement",
+        "status": "applied",
+        "reason": "The first photo has a clear and sharp focus on the mosque, while the second photo has a slightly blurred background, which is a common effect when using a shallow depth of field. The third photo has a very low resolution and is blurry, which is a result of poor focus and camera movement",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 4.36,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A06",
+        "board": [
+          "img_0006.jpg",
+          "img_0005.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The first photo has a clear and sharp focus on the mosque, while the second photo has a slightly blurred background, which is a common effect when using a shallow depth of field. The third photo has a very low resolution and is blurry, which is a result of poor focus and camera settings",
+        "status": "applied",
+        "reason": "The first photo has a clear and sharp focus on the mosque, while the second photo has a slightly blurred background, which is a common effect when using a shallow depth of field. The third photo has a very low resolution and is blurry, which is a result of poor focus and camera settings",
+        "choice": 1,
+        "selected": "img_0006.jpg",
+        "seconds": 7.48,
+        "raw_choice": 1,
+        "raw_pick": "img_0006.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A07",
+        "total": 9,
+        "top": [
+          "img_0007.jpg",
+          "img_0005.jpg",
+          "img_0002.jpg"
+        ],
+        "gt": "img_0004.jpg",
+        "gt_rank": 6,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A07",
+        "board": [
+          "img_0007.jpg",
+          "img_0005.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The first photo has a clear and sharp focus on the trees and the road, with no visible occlusion. The second photo has a slightly blurred background, but the trees and the road are still in focus. The third photo has a clear focus on the wheelbarrow, but the background",
+        "status": "applied",
+        "reason": "The first photo has a clear and sharp focus on the trees and the road, with no visible occlusion. The second photo has a slightly blurred background, but the trees and the road are still in focus. The third photo has a clear focus on the wheelbarrow, but the background",
+        "choice": 1,
+        "selected": "img_0007.jpg",
+        "seconds": 4.62,
+        "raw_choice": 1,
+        "raw_pick": "img_0007.jpg",
+        "correct": false
+      },
+      "rotated": {
+        "group": "A07",
+        "board": [
+          "img_0005.jpg",
+          "img_0002.jpg",
+          "img_0007.jpg"
+        ],
+        "raw": "1: The first photo has a clear and sharp focus on the road and trees, with no visible occlusion. The second photo has a clear focus on the road and trees, but the second photo has a slight blur on the right side of the road. The third photo has a clear focus on",
+        "status": "applied",
+        "reason": "The first photo has a clear and sharp focus on the road and trees, with no visible occlusion. The second photo has a clear focus on the road and trees, but the second photo has a slight blur on the right side of the road. The third photo has a clear focus on",
+        "choice": 1,
+        "selected": "img_0005.jpg",
+        "seconds": 8.18,
+        "raw_choice": 1,
+        "raw_pick": "img_0005.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A08",
+        "total": 5,
+        "top": [
+          "img_0005.jpg",
+          "img_0004.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0004.jpg",
+        "gt_rank": 2,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A08",
+        "board": [
+          "img_0005.jpg",
+          "img_0004.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The sailboat is closer to the viewer in the second photo.",
+        "status": "applied",
+        "reason": "The sailboat is closer to the viewer in the second photo.",
+        "choice": 1,
+        "selected": "img_0005.jpg",
+        "seconds": 3.5,
+        "raw_choice": 1,
+        "raw_pick": "img_0005.jpg",
+        "correct": false
+      },
+      "rotated": {
+        "group": "A08",
+        "board": [
+          "img_0004.jpg",
+          "img_0001.jpg",
+          "img_0005.jpg"
+        ],
+        "raw": "1: The sailboat is closer to the viewer in the second photo.",
+        "status": "applied",
+        "reason": "The sailboat is closer to the viewer in the second photo.",
+        "choice": 1,
+        "selected": "img_0004.jpg",
+        "seconds": 6.11,
+        "raw_choice": 1,
+        "raw_pick": "img_0004.jpg",
+        "correct": true
+      }
+    },
+    {
+      "fold": {
+        "group": "A09",
+        "total": 3,
+        "top": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0002.jpg"
+        ],
+        "gt": "img_0001.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A09",
+        "board": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The sailboat is moving forward, the person on the boat is actively sailing, the person on the boat is wearing a life jacket.",
+        "status": "applied",
+        "reason": "The sailboat is moving forward, the person on the boat is actively sailing, the person on the boat is wearing a life jacket.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 3.73,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A09",
+        "board": [
+          "img_0003.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The person on the sailboat is closer to the camera.",
+        "status": "applied",
+        "reason": "The person on the sailboat is closer to the camera.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 6.37,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A10",
+        "total": 9,
+        "top": [
+          "img_0002.jpg",
+          "img_0009.jpg",
+          "img_0003.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A10",
+        "board": [
+          "img_0002.jpg",
+          "img_0009.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The grass appears to be taller in the second photo compared to the first.",
+        "status": "applied",
+        "reason": "The grass appears to be taller in the second photo compared to the first.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 3.49,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A10",
+        "board": [
+          "img_0009.jpg",
+          "img_0003.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The grass in the foreground is taller and more prominent in the second photo compared to the first.",
+        "status": "applied",
+        "reason": "The grass in the foreground is taller and more prominent in the second photo compared to the first.",
+        "choice": 1,
+        "selected": "img_0009.jpg",
+        "seconds": 6.13,
+        "raw_choice": 1,
+        "raw_pick": "img_0009.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A11",
+        "total": 6,
+        "top": [
+          "img_0002.jpg",
+          "img_0003.jpg",
+          "img_0004.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A11",
+        "board": [
+          "img_0002.jpg",
+          "img_0003.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The pitcher's arm is in a different position in the second photo compared to the first.",
+        "status": "applied",
+        "reason": "The pitcher's arm is in a different position in the second photo compared to the first.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 3.56,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A11",
+        "board": [
+          "img_0003.jpg",
+          "img_0004.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The pitcher's arm is in a different position in the second photo compared to the first.",
+        "status": "applied",
+        "reason": "The pitcher's arm is in a different position in the second photo compared to the first.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 5.49,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A12",
+        "total": 4,
+        "top": [
+          "img_0001.jpg",
+          "img_0002.jpg",
+          "img_0004.jpg"
+        ],
+        "gt": "img_0001.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A12",
+        "board": [
+          "img_0001.jpg",
+          "img_0002.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The house is in the foreground, the trees are in the background.",
+        "status": "applied",
+        "reason": "The house is in the foreground, the trees are in the background.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 3.53,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A12",
+        "board": [
+          "img_0002.jpg",
+          "img_0004.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The house is more visible in the second photo compared to the first.",
+        "status": "applied",
+        "reason": "The house is more visible in the second photo compared to the first.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 5.42,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A13",
+        "total": 9,
+        "top": [
+          "img_0004.jpg",
+          "img_0009.jpg",
+          "img_0002.jpg"
+        ],
+        "gt": "img_0004.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A13",
+        "board": [
+          "img_0004.jpg",
+          "img_0009.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The second photo has a clear visible difference in the position of the statue in the second photo.",
+        "status": "applied",
+        "reason": "The second photo has a clear visible difference in the position of the statue in the second photo.",
+        "choice": 1,
+        "selected": "img_0004.jpg",
+        "seconds": 3.72,
+        "raw_choice": 1,
+        "raw_pick": "img_0004.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A13",
+        "board": [
+          "img_0009.jpg",
+          "img_0002.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The second photo has a clear visible difference in the height of the building's tower compared to the first photo.",
+        "status": "applied",
+        "reason": "The second photo has a clear visible difference in the height of the building's tower compared to the first photo.",
+        "choice": 1,
+        "selected": "img_0009.jpg",
+        "seconds": 5.4,
+        "raw_choice": 1,
+        "raw_pick": "img_0009.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A14",
+        "total": 4,
+        "top": [
+          "img_0004.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0004.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A14",
+        "board": [
+          "img_0004.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The person is walking on the path.",
+        "status": "applied",
+        "reason": "The person is walking on the path.",
+        "choice": 1,
+        "selected": "img_0004.jpg",
+        "seconds": 3.6,
+        "raw_choice": 1,
+        "raw_pick": "img_0004.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A14",
+        "board": [
+          "img_0002.jpg",
+          "img_0001.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The person is walking on the path.",
+        "status": "applied",
+        "reason": "The person is walking on the path.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 5.01,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A15",
+        "total": 11,
+        "top": [
+          "img_0003.jpg",
+          "img_0005.jpg",
+          "img_0010.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 4,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A15",
+        "board": [
+          "img_0003.jpg",
+          "img_0005.jpg",
+          "img_0010.jpg"
+        ],
+        "raw": "1: The woman's hair is not visible in the second photo.",
+        "status": "applied",
+        "reason": "The woman's hair is not visible in the second photo.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 3.59,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": false
+      },
+      "rotated": {
+        "group": "A15",
+        "board": [
+          "img_0005.jpg",
+          "img_0010.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The woman's hair is not visible in the second photo.",
+        "status": "applied",
+        "reason": "The woman's hair is not visible in the second photo.",
+        "choice": 1,
+        "selected": "img_0005.jpg",
+        "seconds": 4.7,
+        "raw_choice": 1,
+        "raw_pick": "img_0005.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A16",
+        "total": 3,
+        "top": [
+          "img_0003.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0003.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A16",
+        "board": [
+          "img_0003.jpg",
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The blue tarp is on the ground in the foreground of photo 3.",
+        "status": "fallback",
+        "reason": "LLaVA的首选编号与理由引用的候选不一致。",
+        "choice": null,
+        "selected": "img_0003.jpg",
+        "seconds": 3.66,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A16",
+        "board": [
+          "img_0002.jpg",
+          "img_0001.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The person in the foreground is not visible in the second photo.",
+        "status": "applied",
+        "reason": "The person in the foreground is not visible in the second photo.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 5.02,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A17",
+        "total": 9,
+        "top": [
+          "img_0003.jpg",
+          "img_0007.jpg",
+          "img_0004.jpg"
+        ],
+        "gt": "img_0003.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A17",
+        "board": [
+          "img_0003.jpg",
+          "img_0007.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The woman's expression changes slightly from the first to the third photo.",
+        "status": "applied",
+        "reason": "The woman's expression changes slightly from the first to the third photo.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 3.9,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A17",
+        "board": [
+          "img_0007.jpg",
+          "img_0004.jpg",
+          "img_0003.jpg"
+        ],
+        "raw": "1: The woman's expression changes slightly between the three photos.",
+        "status": "applied",
+        "reason": "The woman's expression changes slightly between the three photos.",
+        "choice": 1,
+        "selected": "img_0007.jpg",
+        "seconds": 4.87,
+        "raw_choice": 1,
+        "raw_pick": "img_0007.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A18",
+        "total": 2,
+        "top": [
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A18",
+        "board": [
+          "img_0002.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The building in photo 1 is more prominent in photo 2.",
+        "status": "applied",
+        "reason": "The building in photo 1 is more prominent in photo 2.",
+        "choice": 1,
+        "selected": "img_0002.jpg",
+        "seconds": 4.1,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A18",
+        "board": [
+          "img_0001.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The building in photo 1 is more prominent in photo 2.",
+        "status": "applied",
+        "reason": "The building in photo 1 is more prominent in photo 2.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 4.92,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A19",
+        "total": 4,
+        "top": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0004.jpg"
+        ],
+        "gt": "img_0001.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A19",
+        "board": [
+          "img_0001.jpg",
+          "img_0003.jpg",
+          "img_0004.jpg"
+        ],
+        "raw": "1: The sun is shining brightly through the clouds.",
+        "status": "applied",
+        "reason": "The sun is shining brightly through the clouds.",
+        "choice": 1,
+        "selected": "img_0001.jpg",
+        "seconds": 4.35,
+        "raw_choice": 1,
+        "raw_pick": "img_0001.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A19",
+        "board": [
+          "img_0003.jpg",
+          "img_0004.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The sun is partially obscured by clouds, creating a dramatic effect.",
+        "status": "applied",
+        "reason": "The sun is partially obscured by clouds, creating a dramatic effect.",
+        "choice": 1,
+        "selected": "img_0003.jpg",
+        "seconds": 4.82,
+        "raw_choice": 1,
+        "raw_pick": "img_0003.jpg",
+        "correct": false
+      }
+    },
+    {
+      "fold": {
+        "group": "A20",
+        "total": 7,
+        "top": [
+          "img_0002.jpg",
+          "img_0007.jpg",
+          "img_0001.jpg"
+        ],
+        "gt": "img_0002.jpg",
+        "gt_rank": 1,
+        "train_groups": 19
+      },
+      "original": {
+        "group": "A20",
+        "board": [
+          "img_0002.jpg",
+          "img_0007.jpg",
+          "img_0001.jpg"
+        ],
+        "raw": "1: The door is slightly ajar in photo 2.",
+        "status": "fallback",
+        "reason": "LLaVA的首选编号与理由引用的候选不一致。",
+        "choice": null,
+        "selected": "img_0002.jpg",
+        "seconds": 5.04,
+        "raw_choice": 1,
+        "raw_pick": "img_0002.jpg",
+        "correct": true
+      },
+      "rotated": {
+        "group": "A20",
+        "board": [
+          "img_0007.jpg",
+          "img_0001.jpg",
+          "img_0002.jpg"
+        ],
+        "raw": "1: The door is slightly ajar in photo 2.",
+        "status": "fallback",
+        "reason": "LLaVA的首选编号与理由引用的候选不一致。",
+        "choice": null,
+        "selected": "img_0002.jpg",
+        "seconds": 4.78,
+        "raw_choice": 1,
+        "raw_pick": "img_0007.jpg",
+        "correct": true
+      }
+    }
+  ]
+}
