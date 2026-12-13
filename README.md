@@ -35,10 +35,22 @@ CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_E
 双视角模型仅用`testA`的20组、119张图和99条偏好对训练。中心裁剪CLIP占55%，等比缩放并补边的完整画幅CLIP占25%，全图清晰度占20%。融合后统一检查拖影和倾斜，合计最多扣5%。
 
 ```bash
-python app.py --model rank_model_clip_dual_view_all_groups.pkl
+python app.py
 ```
 
-将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。请显式指定上述模型路径，省略`--model`会加载历史模型。
+将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。更新代码后请重启应用。界面会显示当前权重文件名，默认使用`rank_model_clip_dual_view_all_groups.pkl`。
+
+### 评测和旧模型对照
+
+`python evaluate_testA.py`输出20组的汇总，`python eval_testA.py`另存逐组结果到`eval_testA.csv`。`python evaluate_val.py`评测划分清单中的验证组。这三个入口和选图界面均默认使用双视角CLIP，也都支持用`--model`切换到旧权重。
+
+```bash
+python evaluate_testA.py
+python evaluate_testA.py --model rank_model_clip_motion_tilt_all_groups.pkl
+python evaluate_testA.py --model rank_model.pkl
+```
+
+双视角权重已用全部20组训练，直接评测`testA`或其中5组仅供自检。报告中的留一组交叉验证需要每轮重新训练，复现命令见下节。
 
 ### 复现双视角模型
 
@@ -65,7 +77,7 @@ python extract_weights.py
 
 # C：检查排序接口并评测5组验证图片
 python test_contract.py
-python evaluate_val.py
+python evaluate_val.py --model rank_model.pkl
 ```
 
 ### 按候选原图的选片清单训练和验证
@@ -82,10 +94,10 @@ python train.py --features data-preferences/train_features.csv \
                 --pairs data-preferences/train_pairs.csv \
                 --labels data/train_scene_labels.csv \
                 --out-model data-preferences/rank_model.pkl --log data-preferences/train_log.txt
-python evaluate_val.py --data-dir data-preferences
+python evaluate_val.py --data-dir data-preferences --model data-preferences/rank_model.pkl
 ```
 
-新数据目录的验证默认读取`prepared/preferences.csv`和同目录下的`rank_model.pkl`。也可通过`--preferences`和`--model`指定路径。
+验证时自动读取数据目录下的`prepared/preferences.csv`，也可用`--preferences`指定清单。要评测刚训练的手工特征模型，请显式传入`--model`。
 
 随`testA`发布的说明将`GT.jpg`标为最终选中的照片，编号PNG为同组的其他候选。只有这套数据时，可使用`--testa-gt`导入。整组采用统一JPEG编码和约3.69万像素的预算，保持宽高比，选中项写入独立清单。此前已经形成的导出痕迹可能仍留在像素里。
 

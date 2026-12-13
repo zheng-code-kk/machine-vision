@@ -29,7 +29,7 @@ def evaluate_5_groups(
         preferences_path = exported_preferences
     preferences = load_preferences(preferences_path) if preferences_path is not None else None
     if model_path is None:
-        model_path = data_dir / "rank_model.pkl" if preferences is not None else MODEL_PATH
+        model_path = MODEL_PATH
     if not model_path.is_file():
         raise FileNotFoundError(f"找不到排序模型：{model_path}")
 
@@ -51,6 +51,9 @@ def evaluate_5_groups(
         groups.append((group_dir, preferred))
 
     top1_correct = top3_correct = 0
+    print(f"评测模型：{model_path.resolve()}")
+    if model_path.resolve() == MODEL_PATH and data_dir.resolve() == DATA_DIR.resolve():
+        print("仓库自带的5组已参与双视角模型训练，本次结果仅供自检。")
     print(f"验证组：{val_groups}")
     for group_dir, preferred in groups:
         result = run_pipeline(str(group_dir), model_path=model_path, prepared=prepared)

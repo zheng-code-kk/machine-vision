@@ -19,7 +19,7 @@ from typing import List, Tuple
 import numpy as np
 import pandas as pd
 
-from project_paths import DATA_DIR, MODEL_PATH, ROOT_DIR
+from project_paths import DATA_DIR, LEGACY_MODEL_PATH, ROOT_DIR
 from ranker import SCENE_ALIASES, SceneConditionalRanker, canonical_scene, ranking_feature_columns
 
 
@@ -148,7 +148,7 @@ def main():
     ap.add_argument("--features", default=str(DATA_DIR / "train_features.csv"))
     ap.add_argument("--pairs", default=str(DATA_DIR / "train_pairs.csv"))
     ap.add_argument("--labels", default=str(DATA_DIR / "train_scene_labels.csv"))
-    ap.add_argument("--out-model", default=str(MODEL_PATH))
+    ap.add_argument("--out-model", default=str(LEGACY_MODEL_PATH))
     ap.add_argument("--log", default=str(ROOT_DIR / "train_log.txt"))
     ap.add_argument("--winner-col", default="winner")
     ap.add_argument("--loser-col", default="loser")

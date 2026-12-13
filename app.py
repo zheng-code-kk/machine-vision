@@ -19,7 +19,7 @@ def process_folder(folder_path):
             return result["error"], None, ""
             
         # 返回展示内容
-        scene_text = f"识别场景：{result['scene']}"
+        scene_text = f"识别场景：{result['scene']}\n排序模型：{model_path.name}"
         best_img = result["best_image"]
         explanation = result["explanation"]
         
@@ -49,9 +49,12 @@ with gr.Blocks(title="智能选片系统") as demo:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="启动智能选片界面")
-    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径，默认使用双视角CLIP")
     parser.add_argument("--prepared", action="store_true", help="输入为已统一导出的照片目录")
     args = parser.parse_args()
     model_path = args.model
+    if not model_path.is_file():
+        parser.error(f"找不到排序模型：{model_path}")
+    print(f"选图模型：{model_path.resolve()}")
     prepared_input = args.prepared
     demo.launch()

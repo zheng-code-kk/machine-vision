@@ -1,15 +1,18 @@
 # evaluate_testA.py
+import argparse
 import os
 import glob
 import sys
 from pathlib import Path
 
 from pipeline import run_pipeline
-from project_paths import MODEL_PATH
+from project_paths import MODEL_PATH, TESTA_DIR
 
-def evaluate_testA():
-    # 强制指定读取 testA 文件夹
-    val_dir = Path("testA")
+def evaluate_testA(model_path: Path = MODEL_PATH):
+    val_dir = TESTA_DIR
+    model_path = Path(model_path).resolve()
+    if not model_path.is_file():
+        raise FileNotFoundError(f"找不到排序模型：{model_path}")
     if not val_dir.exists():
         print(f"找不到 testA 文件夹：{val_dir.resolve()}。请确认你放在根目录了。")
         return
@@ -23,15 +26,16 @@ def evaluate_testA():
     top1_correct = 0
     top3_correct = 0
     
-    print(f"=== 开始评测 20 组测试集 A ===")
+    print(f"评测模型：{model_path}")
+    if model_path == MODEL_PATH:
+        print("双视角模型已用全部testA训练。以下为训练集自检，留一组交叉验证请运行clip_ranker.py。")
 
     for group_path in group_folders:
         total_groups += 1
-        result = run_pipeline(group_path, model_path=MODEL_PATH)
+        result = run_pipeline(group_path, model_path=model_path)
         
         if "error" in result:
-            print(f"跑挂了: {group_path}")
-            continue
+            raise ValueError(f"{group_path}评测失败：{result['error']}")
             
         best_image = result["best_image"]
         top3 = result["top3"]
@@ -56,4 +60,10 @@ def evaluate_testA():
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    evaluate_testA()
+    parser = argparse.ArgumentParser(description="用指定权重自检testA，默认使用双视角CLIP")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径")
+    args = parser.parse_args()
+    try:
+        evaluate_testA(args.model)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

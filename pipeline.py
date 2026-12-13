@@ -8,7 +8,7 @@ import pandas as pd
 from scene_classifier import ClipSceneClassifier
 from features import attach_scores, ensure_same_images, extract_folder, list_images, rank_table
 from project_paths import MODEL_PATH
-from ranker import CLIP_RANKING_INPUTS, SCENES, load_model, predict_scores
+from ranker import CLIP_RANKING_INPUTS, SCENES, SceneConditionalRanker, predict_scores
 from explanation import generate_explanation
 
 # 全局缓存模型，避免每次跑一组图都要重新加载大模型
@@ -23,7 +23,7 @@ def get_models(model_path: str | Path = MODEL_PATH):
     model_path = Path(model_path).resolve()
     if model_path not in _MODEL_CACHE:
         print(f"正在加载排序模型：{model_path}...")
-        _MODEL_CACHE[model_path] = load_model(model_path)
+        _MODEL_CACHE[model_path] = SceneConditionalRanker.load(model_path)
     return _GLOBAL_CLF, _MODEL_CACHE[model_path]
 
 def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *, prepared: bool = False):
@@ -35,7 +35,7 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
     if not image_paths:
         return {"error": "文件夹中没有图片"}
     if not Path(model_path).is_file():
-        return {"error": f"找不到排序模型：{model_path}。请先运行train.py。"}
+        return {"error": f"找不到排序模型：{model_path}。请拉取仓库权重或用--model指定已有模型。"}
 
     # 获取全局模型
     clf, model = get_models(model_path)

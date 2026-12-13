@@ -1,8 +1,8 @@
 """在测试集A（20 组带 GT.jpg）上自检：场景识别 -> 打分 -> GT 排第几。
 
 用法：
-    python eval_testA.py --image-dir ../data/testA --model rank_model.pkl
-    python eval_testA.py --labels scene_labels_testA.csv     # 复用已算好的场景，跳过推理
+    python eval_testA.py
+    python eval_testA.py --model rank_model.pkl --labels scene_labels_testA.csv
 
 修复要点：
 1. 原来用两套扩展名规则各列一次文件、再按下标取 names[i]，大写 .JPG 会让名单少一项、
@@ -24,7 +24,7 @@ from features import (attach_scores, ensure_same_images, extract_folder,
                       find_gt, list_images, rank_table)
 from pipeline import run_pipeline
 from prepare_candidates import load_preferences, preferred_candidate
-from project_paths import DATA_DIR, MODEL_PATH
+from project_paths import MODEL_PATH, TESTA_DIR
 from ranker import CLIP_RANKING_INPUTS, SceneConditionalRanker, predict_scores
 from scene_classifier import SCENES, SCENE_METHODS, SCENE_SCHEMA, UNKNOWN_SCENE, get_scene_probs, probs_to_scene
 
@@ -75,7 +75,7 @@ def _load_labels(path: str) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--image-dir", default=str(DATA_DIR / "testA"))
+    ap.add_argument("--image-dir", default=str(TESTA_DIR))
     ap.add_argument("--model", default=str(MODEL_PATH))
     ap.add_argument("--method", choices=SCENE_METHODS, default="auto")
     ap.add_argument("--labels", default="", help="复用已算好的场景标签CSV")
@@ -90,6 +90,9 @@ def main():
         print(f"[错误] 图片目录不存在：{args.image_dir}")
         sys.exit(1)
 
+    print(f"评测模型：{Path(args.model).resolve()}")
+    if Path(args.image_dir).resolve() == TESTA_DIR and Path(args.model).resolve() == MODEL_PATH:
+        print("双视角模型已用全部testA训练。以下为训练集自检，留一组交叉验证请运行clip_ranker.py。")
     try:
         model = SceneConditionalRanker.load(args.model)
         precomputed = _load_labels(args.labels) if args.labels else {}

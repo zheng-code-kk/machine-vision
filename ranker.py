@@ -22,7 +22,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Union
 import numpy as np
 import pandas as pd
 
-from project_paths import MODEL_PATH
+from project_paths import LEGACY_MODEL_PATH
 
 SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
 CLIP_RANKING_INPUTS = {
@@ -218,7 +218,7 @@ class SceneConditionalRanker:
 _DEFAULT_MODEL: Optional[SceneConditionalRanker] = None
 
 
-def load_model(path: str | Path = MODEL_PATH) -> SceneConditionalRanker:
+def load_model(path: str | Path = LEGACY_MODEL_PATH) -> SceneConditionalRanker:
     global _DEFAULT_MODEL
     _DEFAULT_MODEL = SceneConditionalRanker.load(path)
     return _DEFAULT_MODEL
