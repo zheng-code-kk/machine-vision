@@ -1,9 +1,9 @@
-# 智能选片 · 算法模型（分工 A）
+# 智能选片算法模型（分工A）
 
 同一场景的一组照片里，自动判断场景类型，并给每张图打一个“值得保留”的分数。
 本项目只负责 **A：算法模型**，数据（B）与集成（C）在各自部分完成。
 
-> 仓库已包含训练数据和排序模型。推荐使用仅在`testA`上训练的双视角CLIP模型，交接说明见[A部分说明](A部分说明.md)。
+> 仓库已包含训练数据和排序模型。默认使用仅在`testA`上训练的场景自适应双视角CLIP模型，交接说明见[A部分说明](A部分说明.md)。
 
 ## 目录
 
@@ -32,36 +32,61 @@ CLIP 权重默认从 hf-mirror 下载（`scene_classifier.py` 里已设置 `HF_E
 
 ### B集选片
 
-双视角模型仅用`testA`的20组、119张图和99条偏好对训练。中心裁剪CLIP占55%，等比缩放并补边的完整画幅CLIP占25%，全图清晰度占20%。融合后统一检查拖影和倾斜，合计最多扣5%。
+在仓库根目录运行以下命令。输入单个拍摄组的原图目录，记录首选的原始文件名。
 
 ```bash
 python app.py
 ```
 
-将B集候选图按原拍摄组保存在目录中，逐组输入目录并记录排名第一的原始文件名。更新代码后请重启应用。界面会显示当前权重文件名，默认使用`rank_model_clip_dual_view_all_groups.pkl`。
+默认模型为`rank_model_clip_scene_adaptive_all_groups.pkl`。它用A集20组、119张图和99条偏好对训练两个排序头。CLIP对每张图的中心视角计算五类场景概率，组内取平均，再按概率加权混合下表的预设比例。同组所有候选共用这套权重。界面显示本组实际比例。
+
+|场景|中心裁剪CLIP|完整画幅CLIP|全图清晰度|
+|---|---:|---:|---:|
+|人像|60%|15%|25%|
+|水面或建筑|45%|35%|20%|
+|物体|55%|20%|25%|
+|森林|50%|35%|15%|
+
+主体定位可靠时才检测主体拖影，有可靠参照线时才判断明显倾斜。组内触发扣分时，融合分乘以0.95，再按两项合计强度扣除最多0.05分。
+
+#### LLaVA选片解释
+
+界面先展示首选和评分依据。评分依据来自首选与第二名之间贡献最大的加权分差。随后本机LLaVA读取首选照片，根据评分依据提示的观察方向补充中文解读。它看不到候选列表，也无法改变分数、首选或前三名。生成内容可能误读细节，请结合原图核对。
+
+默认只读取本地LLaVA缓存。可将[LLaVA-OneVision权重](https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf)放在`.cache/llava-onevision`，也可用以下命令安装解释依赖并允许首次下载约1.8GB的权重。
+
+```bash
+python -m pip install "transformers>=4.57" torchvision
+python app.py --llava
+```
+
+`python app.py --llava /path/to/llava-checkpoint`指定模型目录。`python app.py --no-llava`或取消勾选解释选项可跳过生成。缺少权重、生成失败或格式无效时保留评分依据。
+
+代码入口为`pipeline.run_pipeline`。返回值中的`view_weights`是实际融合比例，`raw_scores`中的`contributions`是各项加权贡献，`llava`记录解释状态和生成文本。批量评测传入`llava_model=None`可跳过解释。
 
 ### 评测和旧模型对照
 
-`python evaluate_testA.py`输出20组的汇总，`python eval_testA.py`另存逐组结果到`eval_testA.csv`。`python evaluate_val.py`评测划分清单中的验证组。这三个入口和选图界面均默认使用双视角CLIP，也都支持用`--model`切换到旧权重。
+`python evaluate_testA.py`汇总20组，`python eval_testA.py`保存逐组结果，`python evaluate_val.py`评测原划分中的5组。三个入口默认使用场景自适应模型，均跳过LLaVA。A集已参与最终训练，这些结果仅供自检。以下命令可切换至固定55/25/20版。
 
 ```bash
-python evaluate_testA.py
-python evaluate_testA.py --model rank_model_clip_motion_tilt_all_groups.pkl
-python evaluate_testA.py --model rank_model.pkl
+python app.py --model rank_model_clip_dual_view_all_groups.pkl
 ```
 
-双视角权重已用全部20组训练，直接评测`testA`或其中5组仅供自检。报告中的留一组交叉验证需要每轮重新训练，复现命令见下节。
+### 复现场景自适应模型
 
-### 复现双视角模型
-
-在仓库根目录运行以下命令，使用独立的导出目录，避免混入其他拍摄组。
+在仓库根目录运行以下命令，使用新的导出目录。每轮留出一整组，用另外19组训练两个排序头。完成20轮后，用全部20组重新训练并保存模型。
 
 ```bash
 python prepare_candidates.py testA data-dual/prepared --testa-gt
-python clip_ranker.py --data-dir data-dual --dual-view --cross-validate --out-model rank_model_clip_dual_view_all_groups.pkl --cv-results results/leave_one_group_out_clip_dual_view.csv
+python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --out-model rank_model_clip_scene_adaptive_all_groups.pkl --cv-results results/leave_one_group_out_clip_scene_adaptive.csv
 ```
 
-`testA`留一组交叉验证的Top-1为15/20（75%），Top-3为18/20（90%），人工选中图平均排在第1.60名。[查看每组预测和名次](results/leave_one_group_out_clip_dual_view.csv)。融合比例通过同一批数据比较选定，成绩仅供模型选择参考。此前用A＋C共42组训练的`rank_model_clip_motion_tilt_all_groups.pkl`保留用于对照。
+|A集留一组交叉验证|Top-1|Top-3|平均名次|
+|---|---:|---:|---:|
+|[固定55/25/20](results/leave_one_group_out_clip_dual_view.csv)|15/20|18/20|1.60|
+|[CLIP场景自适应](results/leave_one_group_out_clip_scene_adaptive.csv)|16/20|18/20|1.55|
+
+场景比例为人工预设，模型选择也参考了A集。Top-1多命中一组，仍需独立数据验证。可用`python evaluate_scene_weights.py`复现对照，或查看[场景识别对照结果](results/leave_one_group_out_scene_weights.json)。历史复选实验独立保留在`llava_reranker.py`，应用不再调用它。
 
 ### 历史15＋5对照
 

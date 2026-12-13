@@ -1,60 +1,81 @@
-# app.py
+"""智能选片界面。先交付选片结果，再生成可选的画面解读。"""
+
 import argparse
 from pathlib import Path
 
 import gradio as gr
-from pipeline import run_pipeline
+from llava_explainer import LLAVA_MODEL
+from pipeline import add_explanation, run_pipeline
 from project_paths import MODEL_PATH, ROOT_DIR
 
 model_path = MODEL_PATH
 prepared_input = False
+llava_model = LLAVA_MODEL
+local_only = True
 
-def process_folder(folder_path):
+
+def process_folder(folder_path, explain=True):
     if not folder_path:
-        return "请先输入文件夹路径", None, ""
-    
+        yield "请先输入文件夹路径", None, ""
+        return
     try:
-        result = run_pipeline(str(ROOT_DIR / folder_path), model_path=model_path, prepared=prepared_input)
+        result = run_pipeline(str(ROOT_DIR / folder_path), model_path=model_path,
+                              prepared=prepared_input, llava_model=None)
         if "error" in result:
-            return result["error"], None, ""
-            
-        # 返回展示内容
+            yield result["error"], None, ""
+            return
         scene_text = f"识别场景：{result['scene']}\n排序模型：{model_path.name}"
-        best_img = result["best_image"]
-        explanation = result["explanation"]
-        
-        return scene_text, best_img, explanation
-    except Exception as e:
-        return f"运行出错：{str(e)}", None, ""
+        if "view_weights" in result:
+            weights = result["view_weights"]
+            scene_text += (f"\n中心裁剪{weights['center']:.1%}，完整画幅{weights['full_frame']:.1%}，"
+                           f"全图清晰度{weights['sharpness']:.1%}")
+    except Exception as exc:
+        yield f"运行出错：{exc}", None, ""
+        return
 
-with gr.Blocks(title="智能选片系统") as demo:
-    gr.Markdown("# 📸 智能选片系统 - 第一阶段验收")
-    
-    with gr.Row():
-        with gr.Column():
-            folder_input = gr.Textbox(label="输入测试组文件夹路径", placeholder="例如: ./data/val_groups/group_01")
-            run_btn = gr.Button("一键选片", variant="primary")
-            
-            scene_output = gr.Textbox(label="场景识别")
-            explanation_output = gr.Textbox(label="选片理由", lines=4)
-            
-        with gr.Column():
-            image_output = gr.Image(label="推荐保留的最佳原图")
+    if explain and llava_model is not None:
+        yield scene_text, result["best_image"], result["explanation"] + "\n正在生成LLaVA画面解读…"
+        result = add_explanation(result, llava_model, local_only=local_only)
+    yield scene_text, result["best_image"], result["explanation"]
 
-    run_btn.click(
-        fn=process_folder,
-        inputs=[folder_input],
-        outputs=[scene_output, image_output, explanation_output]
-    )
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="启动智能选片界面")
-    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径，默认使用双视角CLIP")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径，默认使用场景自适应双视角CLIP")
     parser.add_argument("--prepared", action="store_true", help="输入为已统一导出的照片目录")
+    explanation = parser.add_mutually_exclusive_group()
+    explanation.add_argument("--llava", nargs="?", const=LLAVA_MODEL, metavar="MODEL_OR_PATH",
+                             help="指定LLaVA解释模型，允许下载缺失的权重。默认仅读取本地缓存")
+    explanation.add_argument("--no-llava", action="store_true", help="关闭大模型解释，仅显示评分依据")
     args = parser.parse_args()
     model_path = args.model
     if not model_path.is_file():
         parser.error(f"找不到排序模型：{model_path}")
     print(f"选图模型：{model_path.resolve()}")
     prepared_input = args.prepared
+    if args.llava:
+        llava_model = args.llava
+        local_only = False
+    if args.no_llava:
+        llava_model = None
+
+
+with gr.Blocks(title="智能选片系统") as demo:
+    gr.Markdown("# 智能选片系统")
+    with gr.Row():
+        with gr.Column():
+            folder_input = gr.Textbox(label="输入测试组文件夹路径", placeholder="例如：./testA/A08")
+            explain_input = gr.Checkbox(label="用本机LLaVA解释选片理由（不参与排序）",
+                                         value=llava_model is not None, interactive=llava_model is not None)
+            run_btn = gr.Button("一键选片", variant="primary")
+            scene_output = gr.Textbox(label="场景与融合权重", lines=3)
+            explanation_output = gr.Textbox(label="选片理由", lines=5)
+        with gr.Column():
+            image_output = gr.Image(label="推荐保留的最佳原图")
+
+    run_btn.click(fn=process_folder, inputs=[folder_input, explain_input],
+                  outputs=[scene_output, image_output, explanation_output])
+
+
+if __name__ == "__main__":
     demo.launch()

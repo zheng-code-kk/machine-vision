@@ -25,9 +25,10 @@ import pandas as pd
 from project_paths import LEGACY_MODEL_PATH
 
 SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
+DUAL_VIEW_INPUTS = {"clip_dual_view", "clip_scene_adaptive"}
 CLIP_RANKING_INPUTS = {
     "clip", "clip_full", "clip_composition", "clip_edge_clutter", "clip_motion_blur", "clip_tilt",
-    "clip_motion_tilt", "clip_dual_view"
+    "clip_motion_tilt", *DUAL_VIEW_INPUTS
 }
 
 SCENE_ALIASES: Dict[str, str] = {

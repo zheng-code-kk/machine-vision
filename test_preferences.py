@@ -58,7 +58,7 @@ class PreferencesTest(unittest.TestCase):
                 prepare_candidates(source, preferences, root / "another-output" / "prepared")
             self.assertFalse((root / "another-output").exists())
 
-    def test_validation_uses_dual_view_unless_model_is_explicit(self):
+    def test_validation_uses_scene_adaptive_unless_model_is_explicit(self):
         with TemporaryDirectory() as tmp:
             data = Path(tmp)
             group = data / "val_groups" / "A01"
@@ -76,11 +76,11 @@ class PreferencesTest(unittest.TestCase):
             output = StringIO()
             with patch("evaluate_val.run_pipeline", return_value=result) as run, redirect_stdout(output):
                 evaluate_5_groups(data)
-            self.assertEqual(MODEL_PATH, ROOT_DIR / "rank_model_clip_dual_view_all_groups.pkl")
-            run.assert_called_once_with(str(group), model_path=MODEL_PATH, prepared=True)
+            self.assertEqual(MODEL_PATH, ROOT_DIR / "rank_model_clip_scene_adaptive_all_groups.pkl")
+            run.assert_called_once_with(str(group), model_path=MODEL_PATH, prepared=True, llava_model=None)
             with patch("evaluate_val.run_pipeline", return_value=result) as run, redirect_stdout(output):
                 evaluate_5_groups(data, model_path=model)
-            run.assert_called_once_with(str(group), model_path=model, prepared=True)
+            run.assert_called_once_with(str(group), model_path=model, prepared=True, llava_model=None)
             self.assertIn("Top-1准确率：1/1", output.getvalue())
 
             (group / "GT.jpg").touch()

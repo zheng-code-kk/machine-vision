@@ -15,11 +15,35 @@ from PIL import Image, ImageOps
 from features import _gray, _laplacian, list_images, rank_table
 from image_tilt import tilt_penalty
 from prepare_candidates import load_preferences, preferred_candidate, resize_testa_image, save_candidate_jpeg
-from ranker import CLIP_RANKING_INPUTS, SceneConditionalRanker
+from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker
 from scene_classifier import get_classifier
 from split_dataset import visible_group_dirs
 from subject_features import edge_clutter, subject_framing, subject_motion_blur, subject_quality
 from train import build_pairs
+
+
+# 顺序为中心裁剪、完整画幅、全图清晰度。两种场景识别器共用同一张表。
+PRESETS = {
+    "人像": (0.60, 0.15, 0.25),
+    "水面": (0.45, 0.35, 0.20),
+    "建筑": (0.45, 0.35, 0.20),
+    "物体": (0.55, 0.20, 0.25),
+    "森林": (0.50, 0.35, 0.15),
+}
+
+
+def adaptive_weights(probs, presets=PRESETS):
+    probabilities = np.asarray(probs, dtype=float)
+    if (probabilities.shape != (len(SCENES),) or not np.isfinite(probabilities).all()
+            or (probabilities < 0).any() or not np.isclose(probabilities.sum(), 1.0)):
+        raise ValueError("无效的场景概率")
+    return tuple((probabilities / probabilities.sum()) @ np.array([presets[s] for s in SCENES]))
+
+
+def group_scene_probs(classifier, embeddings):
+    """用中心视角逐图分类，同一拍摄组共享一套融合权重。"""
+    center = classifier.torch.as_tensor(embeddings[:, 0, :], device=classifier.device)
+    return classifier.probabilities_from_embeddings(center).mean(axis=0)
 
 
 def load_candidate_image(path, *, prepared):
@@ -91,9 +115,16 @@ def blend_composition(base, framing):
     return scores, usable
 
 
-def score_images(images, embeddings, model, *, ranking_input="clip", penalty_flags=None):
-    dual_view = ranking_input == "clip_dual_view"
+def score_images(images, embeddings, model, *, ranking_input="clip", penalty_flags=None,
+                 scene_probs=None, score_details=None):
+    dual_view = ranking_input in DUAL_VIEW_INPUTS
     if dual_view:
+        if ranking_input == "clip_scene_adaptive":
+            if scene_probs is None:
+                scene_probs = group_scene_probs(get_classifier(), embeddings)
+            weights = adaptive_weights(scene_probs, model.scene_presets)
+        else:
+            weights = model.view_weights
         full_embeddings = embeddings[:, 1, :]
         embeddings = embeddings[:, 0, :]
         ranking_input = "clip_motion_tilt"
@@ -110,9 +141,15 @@ def score_images(images, embeddings, model, *, ranking_input="clip", penalty_fla
             full_model = model.full_frame_ranker
             full_clip = full_model.predict_scores(full_embeddings, None)
             full_floor = getattr(full_model, "two_candidate_score_floors", (0.0, 0.0))[0] if len(images) == 2 else 0.0
-            center_weight, full_weight, sharpness_weight = model.view_weights
-            scores = (center_weight * center_z + full_weight * _standardize(full_clip, full_floor)
-                      + sharpness_weight * sharpness_z)
+            contributions = {
+                "center": weights[0] * center_z,
+                "full_frame": weights[1] * _standardize(full_clip, full_floor),
+                "sharpness": weights[2] * sharpness_z,
+            }
+            scores = sum(contributions.values())
+            if score_details is not None:
+                score_details["weights"] = dict(zip(contributions, map(float, weights)))
+                score_details["contributions"] = contributions
         else:
             clip_weight = getattr(model, "clip_weight", 0.5)
             scores = clip_weight * center_z + (1 - clip_weight) * sharpness_z
@@ -134,6 +171,10 @@ def score_images(images, embeddings, model, *, ranking_input="clip", penalty_fla
             used = penalty > 0
             if used.any():
                 scores = 0.95 * scores - 0.05 * penalty
+                if dual_view and score_details is not None:
+                    for values in contributions.values():
+                        values *= 0.95
+                    contributions["penalty"] = -0.05 * penalty
         return scores, used, np.ones(len(images))
 
     full, subject, completeness = [], [], []
@@ -168,7 +209,7 @@ def _calibrate_two_candidate_scores(model, groups):
 
 def _save_clip_ranker(model, out_model, *, ranking_input, clip_weight=0.5, full_frame=False):
     model.ranking_input = ranking_input
-    if ranking_input != "clip_dual_view":
+    if ranking_input not in DUAL_VIEW_INPUTS:
         model.clip_weight = clip_weight
         model.full_frame = full_frame
     out_model.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +247,7 @@ def train_clip_ranker(data_dir, out_model, *, ranking_input="clip", clip_weight=
     for group, names in candidates.items():
         images = [load_candidate_image(data_dir / "train_groups" / group / name, prepared=True) for name in names]
         encoded = encode_candidates(classifier, images, full_frame=full_frame,
-                                    dual_view=ranking_input == "clip_dual_view").cpu().numpy()
+                                    dual_view=ranking_input in DUAL_VIEW_INPUTS).cpu().numpy()
         training.append(CandidateGroup(group, names, winners[group], images, encoded))
     model = _fit_views(training, win, lose, ranking_input)
     print(f"训练集：{len(groups)}组，{len(feats)}张图，{len(win)}条偏好对")
@@ -246,13 +287,16 @@ def _load_prepared_groups(prepared_dir, *, full_frame=False, dual_view=False):
 
 
 def _fit_views(groups, win, lose, ranking_input):
-    if ranking_input == "clip_dual_view":
+    if ranking_input in DUAL_VIEW_INPUTS:
         # 两个排序头共享同一折的偏好对，各自拟合特征标准化和双候选分数下限。
         center = [replace(group, embeddings=group.embeddings[:, 0, :]) for group in groups]
         full = [replace(group, embeddings=group.embeddings[:, 1, :]) for group in groups]
         model = _fit_views(center, win, lose, "clip_motion_tilt")
         model.full_frame_ranker = _fit_views(full, win, lose, "clip_motion_tilt")
-        model.view_weights = (0.55, 0.25, 0.20)
+        if ranking_input == "clip_scene_adaptive":
+            model.scene_presets = PRESETS.copy()
+        else:
+            model.view_weights = (0.55, 0.25, 0.20)
         return model
     model = _fit_clip_ranker(np.vstack([group.embeddings for group in groups]), win, lose)
     if ranking_input == "clip_motion_tilt":
@@ -307,7 +351,7 @@ def cross_validate_groups(groups, *, ranking_input="clip", clip_weight=0.5):
 def cross_validate_and_train(data_dir, out_model, cv_results, *, ranking_input="clip",
                              clip_weight=0.5, full_frame=False):
     groups = _load_prepared_groups(data_dir / "prepared", full_frame=full_frame,
-                                   dual_view=ranking_input == "clip_dual_view")
+                                   dual_view=ranking_input in DUAL_VIEW_INPUTS)
     results = cross_validate_groups(groups, ranking_input=ranking_input, clip_weight=clip_weight)
     cv_results.parent.mkdir(parents=True, exist_ok=True)
     results.to_csv(cv_results, index=False, encoding="utf-8-sig")
@@ -333,6 +377,8 @@ def main():
                         help="配合--motion-tilt指定CLIP占比，余下为全图清晰度")
     parser.add_argument("--full-frame", action="store_true", help="CLIP输入等比缩放并补边，保留完整画幅")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scene-adaptive", dest="ranking_input", action="store_const", const="clip_scene_adaptive",
+                      help="按每组CLIP场景概率融合双视角与清晰度，沿用拖影和倾斜扣分")
     mode.add_argument("--dual-view", dest="ranking_input", action="store_const", const="clip_dual_view",
                       help="中心裁剪CLIP、完整画幅CLIP和全图清晰度按55/25/20融合，沿用拖影和倾斜扣分")
     mode.add_argument("--full-sharpness", dest="ranking_input", action="store_const", const="clip_full",
@@ -350,8 +396,8 @@ def main():
     parser.set_defaults(ranking_input="clip")
     args = parser.parse_args()
     ranking_input = args.ranking_input
-    if args.full_frame and ranking_input == "clip_dual_view":
-        parser.error("--dual-view已包含完整画幅，不能同时指定--full-frame")
+    if args.full_frame and ranking_input in DUAL_VIEW_INPUTS:
+        parser.error("双视角模型已包含完整画幅，不能同时指定--full-frame")
     if not 0 <= args.clip_weight <= 1:
         parser.error("--clip-weight必须在0和1之间")
     if args.clip_weight != 0.5 and ranking_input != "clip_motion_tilt":

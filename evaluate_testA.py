@@ -32,7 +32,7 @@ def evaluate_testA(model_path: Path = MODEL_PATH):
 
     for group_path in group_folders:
         total_groups += 1
-        result = run_pipeline(group_path, model_path=model_path)
+        result = run_pipeline(group_path, model_path=model_path, llava_model=None)
         
         if "error" in result:
             raise ValueError(f"{group_path}评测失败：{result['error']}")
@@ -60,7 +60,7 @@ def evaluate_testA(model_path: Path = MODEL_PATH):
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="用指定权重自检testA，默认使用双视角CLIP")
+    parser = argparse.ArgumentParser(description="用指定权重自检testA，默认使用场景自适应双视角CLIP")
     parser.add_argument("--model", type=Path, default=MODEL_PATH, help="排序模型路径")
     args = parser.parse_args()
     try:

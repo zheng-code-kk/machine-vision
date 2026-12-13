@@ -115,7 +115,7 @@ def main():
             continue
 
         if use_clip:
-            result = run_pipeline(gdir, model_path=args.model, prepared=args.prepared)
+            result = run_pipeline(gdir, model_path=args.model, prepared=args.prepared, llava_model=None)
             if "error" in result:
                 ap.error(f"{gid}评测失败：{result['error']}")
 

@@ -1,20 +1,20 @@
-# A 部分交付说明（算法模型）
+# A部分交付说明（算法模型）
 
-双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`rank_model_clip_dual_view_all_groups.pkl`。[B集选片运行方式](README.md#b集选片)
+场景自适应双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`rank_model_clip_scene_adaptive_all_groups.pkl`。[B集选片运行方式](README.md#b集选片)
 
 ## 相关方法调研
 
 ### 成对偏好学习与排序
 
-本项目把每组人工选中的图与同组其他候选组成偏好对。冻结的CLIP图像编码器分别提取中心裁剪和完整画幅的特征，再用Bradley–Terry成对损失和L2正则为每个视角训练一个线性排序模型。推理时，在组内分别标准化两个视角的排序分与全图清晰度，按55∶25∶20融合，再对检测到的运动拖影和画面倾斜轻量扣分。[Bradley与Terry，1952](https://doi.org/10.1093/biomet/39.3-4.324)、[Radford等，2021，CLIP](https://proceedings.mlr.press/v139/radford21a.html)
+本项目把每组人工选中的图与同组其他候选组成偏好对。冻结的CLIP图像编码器分别提取中心裁剪和完整画幅的特征，再用Bradley–Terry成对损失和L2正则为每个视角训练一个线性排序模型。推理时，在组内分别标准化两个视角的排序分与全图清晰度，按整组CLIP场景概率混合五类预设权重后融合，再对检测到的运动拖影和画面倾斜轻量扣分。[Bradley与Terry，1952](https://doi.org/10.1093/biomet/39.3-4.324)、[Radford等，2021，CLIP](https://proceedings.mlr.press/v139/radford21a.html)
 
-### 多模态大模型复选
+### 多模态大模型解释选片理由
 
-LLaVA将视觉编码器与语言模型连接，并通过视觉指令微调，使模型可以根据图像和文字要求回答视觉问题。在连拍选片中，可将基础模型的前三张候选排成带编号的对照图，用固定提示词请LLaVA比较表情、动作时机和主体遮挡，并输出首选编号及理由。它适合用来研究全图清晰度难以表达的差异。对于非常相似的照片，应验证缩小拼图后的细节是否足以判断，以及改变候选排列顺序会不会改变选择。[Liu等，2023，LLaVA](https://papers.neurips.cc/paper_files/paper/2023/hash/6dcf277ea32ce3288914faf369fe6de0-Abstract-Conference.html)
+[LLaVA](https://papers.neurips.cc/paper_files/paper/2023/hash/6dcf277ea32ce3288914faf369fe6de0-Abstract-Conference.html)将视觉编码器与语言模型连接，通过视觉指令微调回答图像相关问题。此前的[前三张复选实验](results/leave_one_group_out_llava.json)发现模型容易偏向第一个位置。当前应用先用CLIP完成排序，再让LLaVA-OneVision只看首选照片，结合实际评分优势解释可见的构图或细节。解释失败时保留首选和评分依据。[运行说明](README.md#llava选片解释)
 
-### 复选对照实验计划
+### 留一组交叉验证
 
-双视角模型在`testA`的[留一组交叉验证](results/leave_one_group_out_clip_dual_view.csv)中，Top-1为15/20，Top-3为18/20。融合比例也在这20组上选定，仍需独立数据验证。若复选限定在初排前三张，这批照片上的Top-1理论上限为18/20。后续可在独立拍摄组上固定初排模型、提示词和候选布局，对比初排首选与LLaVA复选的Top-1，再交叉调整显示顺序检查结果是否稳定。当前成绩仅来自双视角模型。
+[场景自适应版](results/leave_one_group_out_clip_scene_adaptive.csv)的Top-1为16/20，Top-3为18/20，平均名次为1.55。[固定55/25/20版](results/leave_one_group_out_clip_dual_view.csv)分别为15/20、18/20和1.60。提升来自A08。场景权重是人工预设，A集同时用于方案比较，仍需独立数据验证。LLaVA解释不参与评测。
 
 以下为历史手工特征模型的交接说明。
 

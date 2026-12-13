@@ -37,7 +37,7 @@ class PipelineAlignmentTest(unittest.TestCase):
             with patch.object(pipeline, "get_models", return_value=(classifier, object())), patch.object(
                 pipeline, "predict_scores", side_effect=predict
             ):
-                result = pipeline.run_pipeline(group, checkpoint)
+                result = pipeline.run_pipeline(group, checkpoint, llava_model=None)
 
             self.assertEqual(
                 {Path(item["image_path"]).name: item["score"] for item in result["raw_scores"]},
@@ -80,7 +80,7 @@ class PipelineAlignmentTest(unittest.TestCase):
                 pipeline, "predict_scores"
             ) as predict:
                 with self.assertRaisesRegex(ValueError, "特征表与磁盘图片不一致"):
-                    pipeline.run_pipeline(group, checkpoint)
+                    pipeline.run_pipeline(group, checkpoint, llava_model=None)
                 predict.assert_not_called()
 
 

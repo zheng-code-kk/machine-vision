@@ -60,7 +60,7 @@ class SubjectRankingTest(unittest.TestCase):
             ) as sharpness, patch("clip_ranker.subject_motion_blur", return_value=None), patch(
                 "clip_ranker.tilt_penalty", return_value=0.0
             ):
-                result = pipeline.run_pipeline(folder, checkpoint, prepared=True)
+                result = pipeline.run_pipeline(folder, checkpoint, prepared=True, llava_model=None)
         wide_input, tall_input = classifier.encode_images.call_args.args[0]
         self.assertEqual(wide_input.size, (224, 224))
         self.assertEqual(wide_input.getpixel((0, 112)), (255, 0, 0))
@@ -294,7 +294,7 @@ class SubjectRankingTest(unittest.TestCase):
             checkpoint = group / "model.pkl"
             checkpoint.touch()
             with patch.object(pipeline, "get_models", return_value=(classifier, model)):
-                result = pipeline.run_pipeline(group, checkpoint)
+                result = pipeline.run_pipeline(group, checkpoint, llava_model=None)
 
         classifier.encode_images.assert_called_once()
         classifier.probabilities_from_embeddings.assert_called_once_with(embeddings)
@@ -316,7 +316,7 @@ class SubjectRankingTest(unittest.TestCase):
             with patch.object(pipeline, "get_models", return_value=(classifier, model)), patch(
                 "clip_ranker.subject_quality"
             ) as quality:
-                result = pipeline.run_pipeline(group, checkpoint)
+                result = pipeline.run_pipeline(group, checkpoint, llava_model=None)
         quality.assert_not_called()
         self.assertEqual([row["score"] for row in result["raw_scores"]], [0.5, -0.5])
         self.assertIn("CLIP选片分和全图清晰度", result["explanation"])

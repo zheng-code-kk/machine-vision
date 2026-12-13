@@ -56,7 +56,7 @@ def evaluate_5_groups(
         print("仓库自带的5组已参与双视角模型训练，本次结果仅供自检。")
     print(f"验证组：{val_groups}")
     for group_dir, preferred in groups:
-        result = run_pipeline(str(group_dir), model_path=model_path, prepared=prepared)
+        result = run_pipeline(str(group_dir), model_path=model_path, prepared=prepared, llava_model=None)
         if "error" in result:
             raise ValueError(f"{group_dir.name}评测失败：{result['error']}")
         top1_correct += Path(result["best_image"]).name == preferred
