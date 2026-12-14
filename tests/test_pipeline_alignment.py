@@ -36,8 +36,9 @@ class PipelineAlignmentTest(unittest.TestCase):
 
             with patch.object(pipeline, "get_models", return_value=(classifier, object())), patch.object(
                 pipeline, "predict_scores", side_effect=predict
-            ):
-                result = pipeline.run_pipeline(group, checkpoint, llava_model=None)
+            ), patch.object(pipeline, "add_explanation") as explain:
+                result = pipeline.run_pipeline(group, checkpoint)
+                explain.assert_not_called()
 
             self.assertEqual(
                 {Path(item["image_path"]).name: item["score"] for item in result["raw_scores"]},

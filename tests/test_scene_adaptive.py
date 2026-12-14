@@ -1,13 +1,16 @@
 """验证自适应权重、评分依据与LLaVA解释之间的边界。"""
 
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 from core.clip_ranker import PRESETS, adaptive_weights, score_images
-from core.llava_explainer import LLAVA_MODEL
+from core.llava_explainer import LLAVA_MODEL, explain_selection
 from core.pipeline import _ranking_evidence, add_explanation
 from core.project_paths import MODEL_PATH
 from core.ranker import SCENES, SceneConditionalRanker
@@ -50,6 +53,42 @@ class SceneAdaptiveTest(unittest.TestCase):
         self.assertIn("全图清晰度", _ranking_evidence(rows))
         self.assertIn("只有一张", _ranking_evidence(rows[:1]))
         self.assertIn("相同", _ranking_evidence([rows[0], rows[0]]))
+
+    def test_evidence_explains_tradeoff_and_small_gaps(self):
+        rows = [
+            {"image_name": "a.jpg", "score": .8, "contributions": {"center": .5, "full_frame": .3, "sharpness": 0.}},
+            {"image_name": "b.jpg", "score": .6, "contributions": {"center": .2, "full_frame": .2, "sharpness": .2}},
+        ]
+        reason = _ranking_evidence(rows)
+        self.assertIn("b.jpg", reason)
+        self.assertIn("0.20分", reason)
+        self.assertIn("中心裁剪", reason)
+        self.assertIn("0.30分", reason)
+        self.assertIn("全图清晰度更高", reason)
+        rows[1].update(score=.799, contributions={"center": .399, "full_frame": .2, "sharpness": .2})
+        self.assertIn("非常接近", _ranking_evidence(rows))
+
+    def test_llava_reuses_two_sentences_until_photo_or_focus_changes(self):
+        reply = "白帆与蓝色海面形成对比。视线自然落在帆船上。"
+        with tempfile.TemporaryDirectory() as folder, patch("core.llava_explainer._load_model") as load:
+            path = Path(folder) / "boat.png"
+            Image.new("RGB", (12, 12)).save(path)
+            processor, model = load.processor, load.model
+            load.return_value = (processor, model)
+            model.device.type = "mps"
+            processor.return_value.to.return_value = {"input_ids": np.zeros((1, 1))}
+            processor.decode.return_value = reply
+            model.generate.return_value = np.zeros((1, 3))
+            for other in ["b.jpg", "c.jpg"]:
+                result = explain_selection(path, f"第二名{other}。\n主要优势是中心裁剪评分。")
+                self.assertEqual(result["reason"], reply)
+            model.generate.assert_called_once()
+            self.assertEqual(model.generate.call_args.kwargs["cache_implementation"], "static")
+            explain_selection(path, "主要优势是完整画幅评分。")
+            self.assertEqual(model.generate.call_count, 2)
+            Image.new("RGB", (80, 80), "blue").save(path)
+            explain_selection(path, "主要优势是完整画幅评分。")
+            self.assertEqual(model.generate.call_count, 3)
 
     def test_llava_only_sees_winner_and_cannot_rerank(self):
         base = {"best_image": "a.jpg", "top3": ["a.jpg", "b.jpg"], "raw_scores": [1., .5],
