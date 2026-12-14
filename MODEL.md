@@ -10,7 +10,7 @@
 
 ### 多模态大模型解释选片理由
 
-[LLaVA](https://papers.neurips.cc/paper_files/paper/2023/hash/6dcf277ea32ce3288914faf369fe6de0-Abstract-Conference.html)将视觉编码器与语言模型连接，通过视觉指令微调回答图像相关问题。此前的[前三张复选实验](results/leave_one_group_out_llava.json)发现模型容易偏向第一个位置。当前应用先用CLIP完成排序，再让LLaVA-OneVision只看首选照片，结合实际评分优势解释可见的构图或细节。解释失败时保留首选和评分依据。[运行说明](README.md#llava选片解释)
+[LLaVA](https://papers.neurips.cc/paper_files/paper/2023/hash/6dcf277ea32ce3288914faf369fe6de0-Abstract-Conference.html)将视觉编码器与语言模型连接，通过视觉指令微调回答图像相关问题。此前的[前三张复选实验](results/leave_one_group_out_llava.json)发现模型容易偏向第一个位置。当前应用在排序完成时根据首选和第二名的各项加权分差直接给出理由。用户需要进一步查看画面细节时，才调用LLaVA-OneVision分析首选照片。生成失败时仍可查看首选和选片理由。[运行说明](README.md#llava选片解释)
 
 ### 留一组交叉验证
 

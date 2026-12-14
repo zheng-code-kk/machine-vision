@@ -1,6 +1,6 @@
 # 智能选片算法模型
 
-从同一拍摄组中选出一张推荐照片，返回前三名、实际评分依据和可选的LLaVA画面解读。
+从同一拍摄组中选出一张推荐照片，返回前三名、选片理由和可选的LLaVA画面细节。
 
 仓库已包含训练数据和排序模型。默认使用仅在`testA`上训练的场景自适应双视角CLIP模型。详见[选片模型与验证结果](MODEL.md)。
 
@@ -57,7 +57,9 @@ python app.py
 
 #### LLaVA选片解释
 
-界面先展示首选和评分依据。评分依据来自首选与第二名之间贡献最大的加权分差。随后本机LLaVA读取首选照片，根据评分依据提示的观察方向补充中文解读。它看不到候选列表，也无法改变分数、首选或前三名。生成内容可能误读细节，请结合原图核对。
+点击“开始选片”，默认模型会同时给出首选和选片理由。理由来自首选与第二名的实际分差，说明哪项优势最大，以及清晰度等因素如何影响结果。此时无需加载LLaVA。
+
+点击“用LLaVA补充画面细节（可选）”后，本机模型只读取首选照片，尝试说明具体的画面特点及其效果。首次使用需要加载权重。同一进程最多缓存32条生成结果，照片的修改时间、大小、观察角度或模型配置改变后会重新生成。补充说明可能误读细节，不参与排序。
 
 默认只读取本地LLaVA缓存，仓库不含大模型权重。可将[LLaVA-OneVision权重](https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf)放在`.cache/llava-onevision`，也可用以下命令安装解释依赖并允许首次下载约1.8GB的权重。
 
@@ -66,9 +68,9 @@ python -m pip install -r requirements/llava.txt
 python app.py --llava
 ```
 
-`python app.py --llava /path/to/llava-checkpoint`指定模型目录。`python app.py --no-llava`或取消勾选解释选项可跳过生成。缺少权重、生成失败或格式无效时保留评分依据。
+`python app.py --llava /path/to/llava-checkpoint`指定模型目录。`python app.py --no-llava`可隐藏补充说明按钮。缺少权重、生成失败或格式无效时保留评分依据。
 
-代码入口为`core.pipeline.run_pipeline`。返回值中的`view_weights`是实际融合比例，`raw_scores`中的`contributions`是各项加权贡献，`llava`记录解释状态和生成文本。批量评测传入`llava_model=None`可跳过解释。
+代码入口`core.pipeline.run_pipeline`默认跳过LLaVA。返回值中的`explanation`是选片理由，`view_weights`是实际融合比例，`raw_scores`中的`contributions`是各项加权贡献。需要补充说明时，调用`core.pipeline.add_explanation(result)`复用本次排序，或在选片时传入`llava_model`指定模型。返回的`llava`字段记录生成状态和文本。
 
 ### 评测和旧模型对照
 

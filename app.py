@@ -15,29 +15,35 @@ llava_model = LLAVA_MODEL
 local_only = True
 
 
-def process_folder(folder_path, explain=True):
+def process_folder(folder_path):
     if not folder_path:
-        yield "请先输入文件夹路径", None, ""
-        return
+        return "请先输入文件夹路径", None, "", None, ""
     try:
         result = run_pipeline(str(ROOT_DIR / folder_path), model_path=model_path,
                               prepared=prepared_input, llava_model=None)
         if "error" in result:
-            yield result["error"], None, ""
-            return
+            return result["error"], None, "", None, ""
         scene_text = f"识别场景：{result['scene']}\n排序模型：{model_path.name}"
         if "view_weights" in result:
             weights = result["view_weights"]
             scene_text += (f"\n中心裁剪{weights['center']:.1%}，完整画幅{weights['full_frame']:.1%}，"
                            f"全图清晰度{weights['sharpness']:.1%}")
     except Exception as exc:
-        yield f"运行出错：{exc}", None, ""
-        return
+        return f"运行出错：{exc}", None, "", None, ""
+    return scene_text, result["best_image"], result["explanation"], result, ""
 
-    if explain and llava_model is not None:
-        yield scene_text, result["best_image"], result["explanation"] + "\n正在生成LLaVA画面解读…"
-        result = add_explanation(result, llava_model, local_only=local_only)
-    yield scene_text, result["best_image"], result["explanation"]
+
+def explain_photo(result):
+    """使用上一次的选片结果，不重复计算整组特征。"""
+    if not result or llava_model is None:
+        yield "请先完成选片。" if not result else "已关闭大模型。"
+        return
+    yield "正在分析首选照片，选片结果已可使用。"
+    info = add_explanation(result, llava_model, local_only=local_only)["llava"]
+    if info["status"] == "generated":
+        yield info["reason"]
+    else:
+        yield f"未生成补充说明（{info['error']}）。选片理由仍可查看。"
 
 
 if __name__ == "__main__":
@@ -66,16 +72,19 @@ with gr.Blocks(title="智能选片系统") as demo:
     with gr.Row():
         with gr.Column():
             folder_input = gr.Textbox(label="输入测试组文件夹路径", placeholder="例如：./testA/A08")
-            explain_input = gr.Checkbox(label="用本机LLaVA解释选片理由（不参与排序）",
-                                         value=llava_model is not None, interactive=llava_model is not None)
             run_btn = gr.Button("开始选片", variant="primary")
-            scene_output = gr.Textbox(label="场景与融合权重", lines=3)
-            explanation_output = gr.Textbox(label="选片理由", lines=5)
+            explanation_output = gr.Textbox(label="选片理由", lines=4, interactive=False)
+            scene_output = gr.Textbox(label="场景与融合权重", lines=3, interactive=False)
+            detail_btn = gr.Button("用LLaVA补充画面细节（可选）", visible=llava_model is not None)
+            detail_output = gr.Textbox(label="画面细节", lines=3, interactive=False,
+                                       visible=llava_model is not None)
         with gr.Column():
-            image_output = gr.Image(label="首选照片")
+            image_output = gr.Image(label="首选照片", interactive=False)
 
-    run_btn.click(fn=process_folder, inputs=[folder_input, explain_input],
-                  outputs=[scene_output, image_output, explanation_output])
+    selection = gr.State()
+    detail_event = detail_btn.click(fn=explain_photo, inputs=selection, outputs=detail_output)
+    run_btn.click(fn=process_folder, inputs=folder_input, cancels=[detail_event],
+                  outputs=[scene_output, image_output, explanation_output, selection, detail_output])
 
 
 if __name__ == "__main__":
