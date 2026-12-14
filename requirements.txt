@@ -1,5 +1,7 @@
 # 默认选片和评测
--r requirements-clip.txt
+numpy>=1.26.4
+torch>=2.0
+transformers>=4.40
 pandas>=2.0
 pillow>=10.0
 gradio>=4.0

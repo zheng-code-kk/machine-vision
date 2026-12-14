@@ -4,9 +4,24 @@
 
 仓库已包含训练数据和排序模型。默认使用仅在`testA`上训练的场景自适应双视角CLIP模型。详见[选片模型与验证结果](MODEL.md)。
 
+## 目录结构
+
+|目录|用途|
+|---|---|
+|[`core/`](core/)|选片流程、排序模型、场景分类和选片解释|
+|[`features/`](features/)|图像特征、主体拖影和倾斜检测|
+|[`preprocessing/`](preprocessing/)|候选图导出、数据划分、偏好对和场景标注|
+|[`evaluation/`](evaluation/)|A集自检、留出组评测和场景权重对照|
+|[`models/`](models/)|默认模型和三份对照模型的权重|
+|[`tests/`](tests/)|回归测试和真实图片接口检查|
+|[`experiments/`](experiments/README.md)|消融实验、LLaVA复选和旧版手工特征模型|
+|[`requirements/`](requirements/)|LLaVA可选依赖|
+|[`data/`](data/)、[`testA/`](testA/)、[`testC/`](testC/)|训练表、标注和原图|
+|[`results/`](results/)|交叉验证明细和对照实验结果|
+
 ## 安装
 
-在仓库根目录运行以下命令。推荐使用Python 3.12。首次加载CLIP需要下载约600MB的编码器权重，或使用本机已有的Hugging Face缓存。
+以下命令均在仓库根目录运行。推荐使用Python 3.12。首次加载CLIP需要下载约600MB的编码器权重，或使用本机已有的Hugging Face缓存。
 
 ```bash
 python -m pip install -r requirements.txt
@@ -16,13 +31,20 @@ python -m pip install -r requirements.txt
 
 ### 选片
 
-在仓库根目录运行以下命令。输入单个拍摄组的原图目录，记录首选的原始文件名。
+启动界面后，输入单个拍摄组的原图目录，例如`testA/A08`。可用`--model`切换权重。
 
 ```bash
 python app.py
 ```
 
-默认模型为`rank_model_clip_scene_adaptive_all_groups.pkl`。它用A集20组、119张图和99条偏好对训练两个排序头。CLIP对每张图的中心视角计算五类场景概率，组内取平均，再按概率加权混合下表的预设比例。同组所有候选共用这套权重。界面显示本组实际比例。
+|权重文件|用途|
+|---|---|
+|[`models/scene_adaptive.pkl`](models/scene_adaptive.pkl)|默认模型，按场景调整双视角和清晰度的权重|
+|[`models/dual_view.pkl`](models/dual_view.pkl)|固定55/25/20权重的双视角对照|
+|[`models/motion_tilt.pkl`](models/motion_tilt.pkl)|单视角CLIP与全图清晰度，含拖影和倾斜扣分|
+|[`models/legacy.pkl`](models/legacy.pkl)|手工特征排序模型|
+
+默认模型为`models/scene_adaptive.pkl`。它用A集20组、119张图和99条偏好对训练两个排序头。CLIP对每张图的中心视角计算五类场景概率，组内取平均，再按概率加权混合下表的预设比例。同组所有候选共用这套权重。界面显示本组实际比例。
 
 |场景|中心裁剪CLIP|完整画幅CLIP|全图清晰度|
 |---|---:|---:|---:|
@@ -40,23 +62,23 @@ python app.py
 默认只读取本地LLaVA缓存，仓库不含大模型权重。可将[LLaVA-OneVision权重](https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf)放在`.cache/llava-onevision`，也可用以下命令安装解释依赖并允许首次下载约1.8GB的权重。
 
 ```bash
-python -m pip install -r requirements-llava.txt
+python -m pip install -r requirements/llava.txt
 python app.py --llava
 ```
 
 `python app.py --llava /path/to/llava-checkpoint`指定模型目录。`python app.py --no-llava`或取消勾选解释选项可跳过生成。缺少权重、生成失败或格式无效时保留评分依据。
 
-代码入口为`pipeline.run_pipeline`。返回值中的`view_weights`是实际融合比例，`raw_scores`中的`contributions`是各项加权贡献，`llava`记录解释状态和生成文本。批量评测传入`llava_model=None`可跳过解释。
+代码入口为`core.pipeline.run_pipeline`。返回值中的`view_weights`是实际融合比例，`raw_scores`中的`contributions`是各项加权贡献，`llava`记录解释状态和生成文本。批量评测传入`llava_model=None`可跳过解释。
 
 ### 评测和旧模型对照
 
-A集自检统一使用`eval_testA.py`。默认输出汇总和逐组CSV。加`--summary-only`可只看汇总。自检会跳过LLaVA。A集已用于最终训练，报告成绩请用下一节的留一组交叉验证。
+A集自检统一使用`evaluation/eval_testA.py`。默认输出汇总和逐组CSV。加`--summary-only`可只看汇总。自检会跳过LLaVA。A集已用于最终训练，报告成绩请用下一节的留一组交叉验证。
 
 ```bash
-python eval_testA.py
-python eval_testA.py --summary-only
-python eval_testA.py --method global --out fixed.csv
-python app.py --model rank_model_clip_dual_view_all_groups.pkl
+python -m evaluation.eval_testA
+python -m evaluation.eval_testA --summary-only
+python -m evaluation.eval_testA --method global --out fixed.csv
+python app.py --model models/dual_view.pkl
 ```
 
 `--method global`让自适应模型使用固定55/25/20权重，仍需CLIP编码图像。使用`--save-labels scenes.csv`保存场景分布后，可通过`--labels scenes.csv`复用。两种对照方式互斥。明细中的`center`、`full_frame`和`sharpness`记录实际融合权重。
@@ -65,11 +87,11 @@ python app.py --model rank_model_clip_dual_view_all_groups.pkl
 
 ### 复现场景自适应模型
 
-在仓库根目录运行以下命令，使用新的导出目录。每轮留出一整组，用另外19组训练两个排序头。完成20轮后，用全部20组重新训练并保存模型。
+在仓库根目录运行以下命令，使用新的导出目录。每轮留出一整组，用另外19组训练两个排序头。完成20轮后，用全部20组重新训练。以下命令将新权重和评测明细保存在`data-dual/`，方便与仓库提供的版本对照。
 
 ```bash
-python prepare_candidates.py testA data-dual/prepared --testa-gt
-python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --out-model rank_model_clip_scene_adaptive_all_groups.pkl --cv-results results/leave_one_group_out_clip_scene_adaptive.csv
+python -m preprocessing.prepare_candidates testA data-dual/prepared --testa-gt
+python -m core.clip_ranker --data-dir data-dual --scene-adaptive --cross-validate --out-model data-dual/scene_adaptive.pkl --cv-results data-dual/leave_one_group_out_clip_scene_adaptive.csv
 ```
 
 |留一组交叉验证|Top-1|Top-3|平均名次|
@@ -77,7 +99,7 @@ python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --o
 |[固定55/25/20](results/leave_one_group_out_clip_dual_view.csv)|15/20|18/20|1.60|
 |[CLIP场景自适应](results/leave_one_group_out_clip_scene_adaptive.csv)|16/20|18/20|1.55|
 
-场景比例为人工预设，模型选择也参考了A集。Top-1多命中一组，仍需独立数据验证。可用`python evaluate_scene_weights.py`复现对照，或查看[场景识别对照结果](results/leave_one_group_out_scene_weights.json)。
+场景比例为人工预设，模型选择也参考了A集。Top-1多命中一组，仍需独立数据验证。可用`python -m evaluation.evaluate_scene_weights`复现对照，或查看[场景识别对照结果](results/leave_one_group_out_scene_weights.json)。
 
 ## 数据与测试
 
@@ -85,11 +107,11 @@ python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --o
 
 ```bash
 python -m unittest discover
-python test_contract.py
+python -m tests.test_contract
 ```
 
 ## 实验和历史版本
 
-复现旧版手工特征模型时，运行`python prepare_legacy_data.py testA`可在新目录中生成训练和验证数据。参数与标注步骤见[独立数据目录](experiments/README.md#独立数据目录)。默认CLIP模型使用上文的`prepare_candidates.py`。
+复现旧版手工特征模型时，运行`python -m preprocessing.prepare_legacy_data testA`可在新目录中生成训练和验证数据。参数与标注步骤见[独立数据目录](experiments/README.md#独立数据目录)。默认CLIP模型使用上文的`preprocessing/prepare_candidates.py`。
 
 [实验说明](experiments/README.md)包括六种单视角消融实验、LLaVA复选、旧版手工模型和可选的OpenCV与绘图工具。正式训练默认使用场景自适应版，可通过`--dual-view`或`--motion-tilt`切换对照模型。

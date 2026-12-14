@@ -1,6 +1,6 @@
 # 选片模型与验证结果
 
-场景自适应双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`rank_model_clip_scene_adaptive_all_groups.pkl`。[B集选片运行方式](README.md#选片)
+场景自适应双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`models/scene_adaptive.pkl`。[B集选片运行方式](README.md#选片)
 
 ## 相关方法调研
 
@@ -18,6 +18,6 @@
 
 ## 代码入口
 
-`app.py`启动界面，`pipeline.run_pipeline`返回首选、前三名和各张照片的分数。`clip_ranker.py`负责训练、交叉验证及融合评分。排序头只拟合全局偏好，场景概率决定三个评分信号的融合比例。历史手工模型仍保留分场景参数。
+`app.py`启动界面，`core.pipeline.run_pipeline`返回首选、前三名和各张照片的分数。`core/clip_ranker.py`负责训练、交叉验证及融合评分。排序头只拟合全局偏好，场景概率决定三个评分信号的融合比例。历史手工模型仍保留分场景参数。
 
-批量评测使用`python eval_testA.py`，交叉验证和重训见[复现步骤](README.md#复现场景自适应模型)。早期手工特征接口和对照实验见[实验说明](experiments/README.md)。
+批量评测使用`python -m evaluation.eval_testA`，交叉验证和重训见[复现步骤](README.md#复现场景自适应模型)。早期手工特征接口和对照实验见[实验说明](experiments/README.md)。
