@@ -1,9 +1,4 @@
-"""把训练好的模型“拆开看”：每个场景到底看重哪些特征。
-
-产出 feature_weights.png（报告里证明“学到了分场景偏好”的证据）+ 控制台权重表。
-
-用法：python -m experiments.legacy.extract_weights
-"""
+"""绘制手工特征模型的分场景权重，输出各场景权重最高的三个特征。"""
 from __future__ import annotations
 
 import argparse
@@ -29,13 +24,13 @@ def main():
     args = ap.parse_args()
 
     model = SceneConditionalRanker.load(args.model)
-    W = model.effective_weights()          # (场景数, 特征数)
+    W = model.effective_weights()  # 行对应场景，列对应特征
     feats = model.feature_names
     scenes = model.scene_names
     if W.shape[1] != len(feats):
         raise ValueError("模型特征维度与特征名数量不一致")
 
-    Wt = W.T                         # (特征数, 场景数)
+    Wt = W.T
     scale = np.abs(W).max() + 1e-9
 
     fig = plt.figure(figsize=(17, 7.2))
@@ -77,7 +72,7 @@ def main():
     fig.savefig(args.out, dpi=200, bbox_inches="tight")
     print(f"已保存 {args.out}")
 
-    print("\n每个场景最看重的 3 个特征：")
+    print("\n各场景权重最高的3个特征：")
     for k, s in enumerate(scenes):
         order = np.argsort(-W[k])[:3]
         print(f"  {s}: " + "、".join(f"{feats[i]}({W[k, i]:.2f})" for i in order))
