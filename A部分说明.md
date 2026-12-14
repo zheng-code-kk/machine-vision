@@ -1,6 +1,6 @@
-# A部分交付说明（算法模型）
+# 选片模型与验证结果
 
-场景自适应双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`rank_model_clip_scene_adaptive_all_groups.pkl`。[B集选片运行方式](README.md#b集选片)
+场景自适应双视角CLIP模型在`testA`的20组上做留一组交叉验证，每轮用19组训练。B集使用全部20组、99条偏好对重训的`rank_model_clip_scene_adaptive_all_groups.pkl`。[B集选片运行方式](README.md#选片)
 
 ## 相关方法调研
 

@@ -1,14 +1,4 @@
-"""场景识别：CLIP 零样本 + 组级投票，输出软标签。
-
-用法：
-    python scene_classifier.py --image-dir testA --out scene_labels_testA.csv
-    python scene_classifier.py --image-dir testA --method global   # 跳过场景识别
-
-输出列：group_id, scene, confidence, soft_label, method, n_images, scene_schema
-    soft_label 形如 "森林0.78;水面0.15"，下游可以直接当软标签用。
-
-注意：场景识别是零样本推理，不参与训练，也不看任何人工标签。
-"""
+"""用CLIP估计单张照片的场景概率，取组内均值作为整组的软标签。"""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +6,7 @@ import hashlib
 import json
 import os
 import pickle
-from functools import cached_property
+from functools import cache, cached_property
 
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
@@ -142,11 +132,9 @@ class ClipSceneClassifier:
         return self.probabilities_from_embeddings(self.encode_images(images))
 
 
-_MODEL_CACHE: dict = {}
 _MODEL_FAILED: set = set()  # 加载失败后直接使用全局权重，避免每组重试
 
-# 单图概率缓存：同一张图（内容没变）不重复推理。
-# 场景名称、顺序或提示词变化时，旧概率失效。
+# 缓存键包含场景定义和提示词，修改类别或顺序后需要重新推理。
 _CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 _CACHE_FILE = os.path.join(_CACHE_DIR, "scene_probs.pkl")
 _PROB_CACHE: dict | None = None
@@ -171,7 +159,7 @@ def _save_cache() -> None:
             pickle.dump(_PROB_CACHE, f)
         os.replace(tmp, _CACHE_FILE)
     except Exception:
-        pass  # 缓存写不进去不影响主流程
+        pass  # 只读目录下仍可复用内存缓存
 
 
 def _cache_key(model_name: str, path: str):
@@ -180,11 +168,12 @@ def _cache_key(model_name: str, path: str):
 
 
 def get_classifier(model_name: str = "openai/clip-vit-base-patch32", device: str = "cpu"):
-    """全局只加载一次 CLIP。原来每评一组 new 一次，等于反复读 600MB 权重。"""
-    key = (model_name, device)
-    if key not in _MODEL_CACHE:
-        _MODEL_CACHE[key] = ClipSceneClassifier(model_name, device)
-    return _MODEL_CACHE[key]
+    return _classifier(model_name, device)
+
+
+@cache
+def _classifier(model_name: str, device: str):
+    return ClipSceneClassifier(model_name, device)
 
 
 def probs_to_scene(probs) -> dict:

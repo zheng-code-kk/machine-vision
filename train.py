@@ -1,13 +1,4 @@
-"""一键训练：读 B 的三份 CSV -> 训练场景条件化排序模型 -> 存 rank_model.pkl
-
-用法：
-    python train.py --features data/train_features.csv \
-                    --pairs data/train_pairs.csv \
-                    --labels data/train_scene_labels.csv \
-                    --out-model rank_model.pkl --log experiments/legacy/train_log.txt
-
-只读 train_*（15 组）。任何以 val 开头的 group_id 都会被拒绝，除非显式加 --allow-val。
-"""
+"""用特征表、组内偏好对和场景标注训练手工特征排序模型。"""
 from __future__ import annotations
 
 import argparse
@@ -33,14 +24,14 @@ def load_tables(args):
     pairs = pd.read_csv(args.pairs, encoding="utf-8-sig")
     labels = pd.read_csv(args.labels, encoding="utf-8-sig")
 
-    for col in ("group_id", "image_name"):
-        if col not in feats.columns:
-            fail(f"特征表缺少列 {col}，实际列：{list(feats.columns)}")
-    for col in ("group_id", args.winner_col, args.loser_col):
-        if col not in pairs.columns:
-            fail(f"偏好对表缺少列 {col}，实际列：{list(pairs.columns)}")
-    if "group_id" not in labels.columns or args.scene_col not in labels.columns:
-        fail(f"场景标签表缺少列 group_id / {args.scene_col}，实际列：{list(labels.columns)}")
+    for name, table, required in (
+        ("特征表", feats, ("group_id", "image_name")),
+        ("偏好对表", pairs, ("group_id", args.winner_col, args.loser_col)),
+        ("场景标签表", labels, ("group_id", args.scene_col)),
+    ):
+        missing = [col for col in required if col not in table]
+        if missing:
+            fail(f"{name}缺少列：{missing}")
 
     feature_cols = ranking_feature_columns(feats.columns)
     if not feature_cols:
@@ -53,9 +44,9 @@ def load_tables(args):
     groups = sorted(feats["group_id"].astype(str).unique())
     leaked = [g for g in groups if str(g).lower().startswith("val")]
     if leaked and not args.allow_val:
-        fail(f"特征表里出现了验证集：{leaked}。训练只能用 15 组训练集。")
+        fail(f"训练特征表包含验证组：{leaked}。")
     if not args.allow_val and len(groups) != 15:
-        print(f"[警告] 训练集组数为 {len(groups)}（分工约定 15 组），请确认数据是否正确。")
+        print(f"[警告] 当前有{len(groups)}个训练组，默认划分为15组。请检查输入清单。")
 
     return feats, pairs, labels, feature_cols, groups
 
@@ -105,40 +96,29 @@ def build_scene_map(labels: pd.DataFrame, scene_col: str) -> dict[str, str | dic
 
 
 def cv_evaluate(model_args, feats, scene_full, win, lose, groups):
-    """留一组交叉验证：每次留一个 group 做测试。"""
+    """按拍摄组交叉验证，返回每折的偏好对准确率和首选命中情况。"""
     g_arr = feats["group_id"].astype(str).to_numpy()
     win_a, lose_a = np.asarray(win), np.asarray(lose)
     accs, top1 = [], []
 
-    for g in groups:
-        test = g_arr == g
-        if test.all():
+    def subset_pairs(mask):
+        # 每对照片来自同一组。切分后要把原表行号换成子表行号。
+        local = np.cumsum(mask) - 1
+        keep = mask[win_a] & mask[lose_a]
+        return local[win_a[keep]], local[lose_a[keep]]
+
+    for group in groups:
+        test = g_arr == group
+        train_win, train_lose = subset_pairs(~test)
+        test_win, test_lose = subset_pairs(test)
+        if not len(train_win) or not len(test_win):
             continue
-        tr_mask = ~test
-        tr_idx = np.where(tr_mask)[0]
-        loc_tr = -np.ones(len(feats), dtype=np.int64)
-        loc_tr[tr_idx] = np.arange(len(tr_idx))
-        tr_w = loc_tr[win_a[tr_mask[win_a]]]
-        tr_l = loc_tr[lose_a[tr_mask[lose_a]]]
-        if len(tr_w) == 0:
-            continue
 
-        sub = feats[test].reset_index(drop=True)
-        sub_scene = scene_full[test]
-        loc = -np.ones(len(feats), dtype=np.int64)
-        loc[np.where(test)[0]] = np.arange(len(sub))
-        te_w = loc[win_a[test[win_a]]]
-        te_l = loc[lose_a[test[lose_a]]]
-
-        m = SceneConditionalRanker(**model_args).fit(
-            feats[~test].reset_index(drop=True), scene_full[~test], tr_w, tr_l)
-
-        if len(te_w):
-            accs.append(m.pairwise_accuracy(sub, sub_scene, te_w, te_l))
-            s = m.predict_scores(sub, sub_scene)
-            gt_names = set(sub["image_name"].to_numpy()[te_w])
-            best = sub["image_name"].iloc[int(np.argmax(s))]
-            top1.append(1.0 if best in gt_names else 0.0)
+        model = SceneConditionalRanker(**model_args).fit(
+            feats[~test], scene_full[~test], train_win, train_lose)
+        scores = model.predict_scores(feats[test], scene_full[test])
+        accs.append(float((scores[test_win] > scores[test_lose]).mean()))
+        top1.append(float(np.argmax(scores) in test_win))
 
     return accs, top1
 
@@ -157,7 +137,7 @@ def main():
     ap.add_argument("--lr", type=float, default=0.05)
     ap.add_argument("--epochs", type=int, default=200)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--allow-val", action="store_true", help="仅调试用，允许把 val 组混进训练")
+    ap.add_argument("--allow-val", action="store_true", help="调试时允许读取验证组")
     args = ap.parse_args()
 
     random.seed(args.seed)

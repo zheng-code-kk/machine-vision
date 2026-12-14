@@ -1,17 +1,7 @@
-"""场景条件化偏好排序模型。
+"""用组内偏好对训练线性排序模型。
 
-对外接口（重要，C 的 pipeline 直接调用）：
-    from ranker import load_model, predict_scores
-    model = load_model()
-    scores = predict_scores(features_df, scene_type, model=model)
-        features_df : DataFrame，一行为一张图，列名与训练时一致（id 列会被忽略）
-        scene_type  : "森林"、{"森林":0.8,"水面":0.2}，或仅使用全局权重时传 None
-        返回        : np.ndarray，长度 = 行数，分数越高越值得选
-
-模型形式：
-    score(x) = x · (w_global + Σ_s p_s · w_s)
-    p_s 为场景概率（软标签），w_s 为该场景的专属权重偏置，
-    因此同一张图在不同场景下得分不同——这就是"分场景偏好"。
+手工特征模型按场景概率加权各场景的偏移量。CLIP只训练全局权重，
+两个视角和清晰度的融合由clip_ranker处理。
 """
 from __future__ import annotations
 
@@ -30,15 +20,10 @@ EXPERIMENT_INPUTS = {"clip", "clip_full", "clip_composition", "clip_edge_clutter
 CLIP_RANKING_INPUTS = DUAL_VIEW_INPUTS | EXPERIMENT_INPUTS | {"clip_motion_tilt"}
 
 SCENE_ALIASES: Dict[str, str] = {
-    # 人像类
     "人像": "人像", "人物": "人像", "肖像": "人像", "portrait": "人像", "people": "人像", "person": "人像",
-    # 水面类
     "水面": "水面", "水景": "水面", "湖泊": "水面", "大海": "水面", "water": "水面", "lake": "水面", "sea": "水面", "boat": "水面",
-    # 建筑类
     "建筑": "建筑", "architecture": "建筑", "building": "建筑",
-    # 物体类
     "物体": "物体", "静物": "物体", "特写": "物体", "object": "物体", "thing": "物体",
-    # 森林类
     "森林": "森林", "树林": "森林", "自然": "森林", "风景": "森林", "forest": "森林", "nature": "森林", "landscape": "森林",
 }
 
@@ -62,7 +47,7 @@ def canonical_scene(name: str) -> str:
 
 
 def scene_vector(scene_type) -> np.ndarray:
-    """把场景描述转成概率向量。字符串 -> one-hot；dict/list -> 归一化概率。"""
+    """把场景名称、权重字典或向量转换为按SCENES排列的概率。"""
     if isinstance(scene_type, str):
         vec = np.zeros(len(SCENES), dtype=np.float64)
         vec[SCENES.index(canonical_scene(scene_type))] = 1.0
@@ -94,7 +79,6 @@ class SceneConditionalRanker:
         self.w_scene: Optional[np.ndarray] = None
         self.history: List[float] = []
 
-    # ---------- 数据准备 ----------
     def _matrix(self, X) -> np.ndarray:
         if isinstance(X, pd.DataFrame):
             if self.feature_names is None:
@@ -115,17 +99,15 @@ class SceneConditionalRanker:
             if scene.ndim == 2:
                 return np.vstack([scene_vector(r) for r in scene])
             scene = scene.tolist()
-        # 逐行给出（每行一个场景名 / 软标签 dict / 概率向量）
+        # 数值列表表示整组的概率分布，名称或字典列表按图片逐行对应。
         if isinstance(scene, (list, tuple)) and any(isinstance(s, (str, dict)) for s in scene):
             if len(scene) == 1:
                 return np.tile(scene_vector(scene[0]), (n, 1))
             if len(scene) != n:
                 raise ValueError(f"逐行场景标注数量 {len(scene)} 与图片数 {n} 不一致")
             return np.vstack([scene_vector(s) for s in scene])
-        # 整组共用一个场景
         return np.tile(scene_vector(scene), (n, 1))
 
-    # ---------- 训练 ----------
     def fit(self, X, scene, win: Sequence[int], lose: Sequence[int]):
         self.scene_names = tuple(SCENES)
         self.feature_names = ranking_feature_columns(X.columns) if isinstance(X, pd.DataFrame) else None
@@ -185,7 +167,6 @@ class SceneConditionalRanker:
         self.w_global, self.w_scene = w_g, W_s
         return self
 
-    # ---------- 推理 ----------
     def predict_scores(self, X, scene) -> np.ndarray:
         if self.w_global is None:
             raise RuntimeError("模型尚未训练或未加载")
@@ -219,8 +200,7 @@ class SceneConditionalRanker:
             raise TypeError("不是 SceneConditionalRanker 模型文件")
         if getattr(obj, "scene_names", None) != tuple(SCENES):
             raise ValueError(f"{path}的场景定义与当前代码不一致，请运行train.py重新训练。")
-        # 早期CLIP权重把未训练的场景项存成全零矩阵。两个视角都兼容旧文件，
-        # 保留真正拟合过的场景项和手工特征模型。
+        # 早期CLIP模型用全零矩阵表示未训练的场景权重。
         if getattr(obj, "ranking_input", None) in CLIP_RANKING_INPUTS:
             for head in (obj, getattr(obj, "full_frame_ranker", None)):
                 if head is not None and head.w_scene is not None and not np.any(head.w_scene):
@@ -228,7 +208,6 @@ class SceneConditionalRanker:
         return obj
 
 
-# ---------------- 模块级便捷接口（契约） ----------------
 _DEFAULT_MODEL: Optional[SceneConditionalRanker] = None
 
 
@@ -239,12 +218,9 @@ def load_model(path: str | Path = LEGACY_MODEL_PATH) -> SceneConditionalRanker:
 
 
 def predict_scores(features, scene_type, model: Optional[SceneConditionalRanker] = None) -> np.ndarray:
-    """契约函数：给特征和场景，返回每张图的分数。"""
-    global _DEFAULT_MODEL
-    m = model or _DEFAULT_MODEL
-    if m is None:
-        m = load_model()
-    return m.predict_scores(features, scene_type)
+    """按输入行顺序返回分数。省略模型时沿用最近一次加载的模型。"""
+    ranker = model or _DEFAULT_MODEL or load_model()
+    return ranker.predict_scores(features, scene_type)
 
 
 def rank_group(df: pd.DataFrame, scene_type, model: Optional[SceneConditionalRanker] = None) -> pd.DataFrame:

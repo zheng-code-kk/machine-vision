@@ -1,12 +1,9 @@
-"""图像特征：单张图 -> 一行数值特征。
-
-列名即接口契约，B 的特征表、A 的训练脚本、C 的流水线都以这里为准。
-"""
+"""枚举候选照片、提取手工特征并按文件名关联排序结果。"""
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -14,18 +11,13 @@ from PIL import Image
 
 from split_dataset import visible_group_dirs
 
-# ---------------- 图片枚举与分数对齐（全项目唯一入口） ----------------
-# 之前各模块各写一套扩展名规则，再按列表下标把分数贴回文件名，会静默错位：
-# 00.JPG 没被列出来 -> 名单少一项 -> 第 1 个分数贴到 01.png 上。
-# 规矩：① 只在这里枚举图片；② 分数只能贴回产生它的那张表；③ 对齐前强校验。
-
-IMG_EXTS: Tuple[str, ...] = (
+IMG_EXTS: tuple[str, ...] = (
     ".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".webp", ".tif", ".tiff",
 )
 
 
 def is_image(name: str) -> bool:
-    """大小写无关的图片判断：00.JPG 与 00.jpg 等价。"""
+    """按扩展名判断，忽略大小写。"""
     return os.path.splitext(str(name))[1].lower() in IMG_EXTS
 
 
@@ -34,7 +26,7 @@ def is_gt(name: str) -> bool:
     return os.path.splitext(os.path.basename(str(name)))[0].lower() == "gt"
 
 
-def list_images(folder: str, exclude_gt: bool = False) -> List[str]:
+def list_images(folder: str, exclude_gt: bool = False) -> list[str]:
     """列出文件夹里的图片文件名，排序稳定，扩展名大小写无关。"""
     if not os.path.isdir(folder):
         raise FileNotFoundError(f"文件夹不存在：{folder}")
@@ -45,31 +37,26 @@ def list_images(folder: str, exclude_gt: bool = False) -> List[str]:
     return sorted(names)
 
 
-def find_gt(names: Iterable[str]) -> List[str]:
+def find_gt(names: Iterable[str]) -> list[str]:
     """在文件名列表里找出真值文件，大小写无关。"""
     return [n for n in names if is_gt(n)]
 
 
 def ensure_same_images(names_from_table: Sequence[str], files_on_disk: Sequence[str]) -> None:
-    """校验特征表和磁盘文件是同一批图，不一致立刻报错，绝不静默错位。"""
-    a = {str(n).lower() for n in names_from_table}
-    b = {str(n).lower() for n in files_on_disk}
-    if a == b:
-        return
-    raise ValueError(
-        "特征表与磁盘图片不一致，不能按下标对应分数。"
-        f" 仅表里有：{sorted(a - b)}；仅磁盘有：{sorted(b - a)}"
-    )
+    """检查特征表和目录是否包含同一批照片。"""
+    table = {str(name).lower() for name in names_from_table}
+    disk = {str(name).lower() for name in files_on_disk}
+    if table != disk:
+        raise ValueError(
+            f"特征表与磁盘图片不一致。仅特征表有{sorted(table - disk)}，仅目录有{sorted(disk - table)}"
+        )
 
 
 def attach_scores(df: pd.DataFrame, scores: Sequence[float], score_col: str = "score") -> pd.DataFrame:
-    """把分数按行贴回产生它的那张表，长度不符直接抛错。"""
+    """按原表行序写入分数，排序时保留对应的文件名。"""
     arr = np.asarray(scores, dtype=np.float64).ravel()
     if len(arr) != len(df):
-        raise ValueError(
-            f"分数个数 {len(arr)} 与表格行数 {len(df)} 不一致："
-            "说明打分用的图片和这张表不是同一批"
-        )
+        raise ValueError(f"收到{len(arr)}个分数，特征表有{len(df)}行")
     out = df.copy()
     out[score_col] = arr
     return out
@@ -84,25 +71,26 @@ def rank_table(df: pd.DataFrame, score_col: str = "score") -> pd.DataFrame:
     return out
 
 
-FEATURE_COLUMNS: List[str] = [
-    "sharpness",      # 拉普拉斯方差取对数，衡量对焦/清晰度
-    "exposure",       # 平均亮度 0~1
-    "contrast",       # 灰度标准差
-    "saturation",     # 平均饱和度
-    "colorfulness",   # Hasler 色彩丰富度（归一化）
-    "saliency_ratio", # 显著区域占比
-    "center_saliency",# 显著性能量落在画面中央的比例
-    "edge_density",   # 强边缘像素占比
-    "skin_ratio",     # 肤色像素占比，人像场景的重要线索
-    "megapixels",     # 分辨率（百万像素）
-    "clipping_ratio", # 过曝/欠曝像素占比
+FEATURE_COLUMNS: list[str] = [
+    "sharpness",        # 拉普拉斯方差取对数，衡量对焦/清晰度
+    "exposure",         # 平均亮度 0~1
+    "contrast",         # 灰度标准差
+    "saturation",       # 平均饱和度
+    "colorfulness",     # Hasler 色彩丰富度（归一化）
+    "saliency_ratio",   # 显著区域占比
+    "center_saliency",  # 显著性能量落在画面中央的比例
+    "edge_density",     # 强边缘像素占比
+    "skin_ratio",       # 肤色像素占比
+    "megapixels",       # 缩放后的像素数（百万），不用于排序
+    "clipping_ratio",   # 过曝/欠曝像素占比
 ]
 
 _MAX_SIDE = 720
 
 
 def _load_rgb(path: str) -> np.ndarray:
-    img = Image.open(path).convert("RGB")
+    with Image.open(path) as source:
+        img = source.convert("RGB")
     w, h = img.size
     scale = _MAX_SIDE / max(w, h)
     if scale < 1.0:
@@ -143,7 +131,7 @@ def _skin_mask(rgb: np.ndarray) -> np.ndarray:
     return (cb >= 77) & (cb <= 127) & (cr >= 133) & (cr <= 173) & (yy > 60)
 
 
-def extract_features(path: str) -> Dict[str, float]:
+def extract_features(path: str) -> dict[str, float]:
     rgb = _load_rgb(path)
     g = _gray(rgb)
 

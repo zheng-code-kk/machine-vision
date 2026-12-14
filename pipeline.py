@@ -1,27 +1,26 @@
-# pipeline.py
+"""对同组照片打分，返回首选、前三名和选片依据。"""
 import os
+from functools import cache
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-# 1. 导入模块
-from scene_classifier import UNKNOWN_SCENE, get_classifier
+from explanation import generate_explanation
 from features import attach_scores, ensure_same_images, extract_folder, list_images, rank_table
+from llava_explainer import LLAVA_MODEL, explain_selection
 from project_paths import MODEL_PATH
 from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker, predict_scores
-from explanation import generate_explanation
-from llava_explainer import LLAVA_MODEL, explain_selection
+from scene_classifier import UNKNOWN_SCENE, get_classifier
 
-# 全局缓存模型，避免每次跑一组图都要重新加载大模型
-_MODEL_CACHE = {}
 
 def get_ranker(model_path: str | Path = MODEL_PATH):
-    model_path = Path(model_path).resolve()
-    if model_path not in _MODEL_CACHE:
-        print(f"正在加载排序模型：{model_path}...")
-        _MODEL_CACHE[model_path] = SceneConditionalRanker.load(model_path)
-    return _MODEL_CACHE[model_path]
+    return _load_ranker(Path(model_path).resolve())
+
+
+@cache
+def _load_ranker(path: Path):
+    return SceneConditionalRanker.load(path)
 
 
 def get_models(model_path: str | Path = MODEL_PATH, *, need_scene=True):
@@ -42,21 +41,25 @@ def _override_probs(scene):
 
 
 def _ranking_evidence(results):
-    """按实际加权分差解释首选相对第二名的优势，含触发后的扣分。"""
+    """找出首选与第二名之间加权分差最大的一项。"""
     if len(results) == 1:
         return "本组只有一张照片。"
     first, second = results[:2]
     if first["score"] == second["score"]:
         return "前两张综合得分相同。"
-    labels = {"center": "中心裁剪的CLIP选片分", "full_frame": "完整画幅的CLIP选片分",
-              "sharpness": "全图清晰度", "penalty": "拖影和倾斜扣分较少"}
+    reasons = {
+        "center": "中心裁剪的CLIP评分更高",
+        "full_frame": "完整画幅的CLIP评分更高",
+        "sharpness": "全图清晰度更高",
+        "penalty": "拖影或倾斜扣分更少",
+    }
     gap = {k: v - second["contributions"][k] for k, v in first["contributions"].items()}
     key = max(gap, key=gap.get)
-    return f"与第二名相比，得分优势主要来自{labels[key]}。"
+    return f"和第二名相比，这张照片的{reasons[key]}。"
 
 
 def add_explanation(result, model_name=LLAVA_MODEL, *, local_only=True):
-    """只添加解释字段，生成器看不到候选列表或可修改的排序对象。"""
+    """只把首选照片和评分依据传给LLaVA，保留原排序。"""
     info = explain_selection(result["best_image"], result.get("ranking_evidence", "综合得分最高"),
                              model_name, local_only=local_only)
     if info["status"] == "generated":
@@ -70,17 +73,13 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
                  prepared: bool = False, llava_model: str | Path | None = LLAVA_MODEL,
                  local_only: bool = True, scene_override: dict[str, float] | None = None):
     """scene_override为None时自动识别，空字典关闭场景融合，其他字典指定场景分布。"""
-    # CLIP 和特征表使用相同的候选图片规则，兼容大小写与 .jpeg。
-    if not Path(group_folder_path).is_dir():
-        return {"error": "文件夹中没有图片"}
-    image_names = list_images(group_folder_path)
+    image_names = list_images(group_folder_path) if Path(group_folder_path).is_dir() else []
     image_paths = [os.path.join(group_folder_path, name) for name in image_names]
     if not image_paths:
         return {"error": "文件夹中没有图片"}
     if not Path(model_path).is_file():
         return {"error": f"找不到排序模型：{model_path}。请拉取仓库权重或用--model指定已有模型。"}
 
-    # 获取全局模型
     clf, model = get_models(model_path, need_scene=scene_override is None)
     probs = None if scene_override is None else _override_probs(scene_override)
 
@@ -135,27 +134,24 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
         item.update({name: bool(getattr(row, name)) for name in penalty_flags})
         results.append(item)
 
-    # 获取最高分图片和前三名
-    best_image_path = results[0]["image_path"]
-    top3_images = [res["image_path"] for res in results[:3]]
-
-    if ranking_input in DUAL_VIEW_INPUTS:
-        evidence = _ranking_evidence(results)
-        explanation = f"推荐保留{results[0]['image_name']}。{evidence}"
-    elif ranking_input == "clip_motion_tilt":
-        explanation = (f"推荐保留{results[0]['image_name']}。"
-                       "排序以CLIP选片分和全图清晰度为主，主体拖影和画面倾斜各自有可靠依据时才扣分。")
-    elif use_clip:
-        from experiments.ablations import describe
-        explanation = f"推荐保留{results[0]['image_name']}。" + describe(ranking_input, results[0])
+    best = results[0]
+    if use_clip:
+        if dual_view:
+            evidence = _ranking_evidence(results)
+        elif ranking_input == "clip_motion_tilt":
+            evidence = "主要依据CLIP评分和全图清晰度排序，检测到明显的主体拖影或画面倾斜时才扣分。"
+        else:
+            from experiments.ablations import describe
+            evidence = describe(ranking_input, best)
+        explanation = f"推荐保留{best['image_name']}。{evidence}"
     else:
-        explanation = generate_explanation(top_scene, results, best_image_path, feats_df=feats)
+        explanation = generate_explanation(top_scene, results, best["image_path"], feats_df=feats)
 
     result = {
         "scene": top_scene,
         "scene_probs": scene_dict,
-        "best_image": best_image_path,
-        "top3": top3_images,
+        "best_image": best["image_path"],
+        "top3": [row["image_path"] for row in results[:3]],
         "explanation": explanation,
         "raw_scores": results
     }

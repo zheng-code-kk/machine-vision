@@ -1,4 +1,4 @@
-"""用本机LLaVA解释已选中的一张图。此模块不接收候选列表，也不输出排序。"""
+"""用本地LLaVA解释首选照片。"""
 
 import re
 from functools import lru_cache
@@ -70,7 +70,6 @@ def explain_selection(image_path, evidence, model_name=LLAVA_MODEL, *, local_onl
     info = {"model": str(model_name), "status": "fallback", "reason": ""}
     try:
         reply = _describe(image_path, evidence, str(model_name), local_only)
-        # 仅保留第一句，避免把截断的长回复或多余的推测展示给用户。
         reply = re.split(r"(?<=[。！？])", reply, maxsplit=1)[0].strip()
         # 长句常在后半段猜测拍摄背景，仅保留先前完整的可见描述。
         clauses = reply.split("，")
@@ -89,6 +88,6 @@ def explain_selection(image_path, evidence, model_name=LLAVA_MODEL, *, local_onl
     except OSError:
         info["error"] = "无法读取LLaVA权重或原图"
     except Exception as exc:
-        # 可选解释失败时仍要交付已完成的排序，保留异常类型便于排查设备和版本问题。
+        # 解释失败不影响排序，界面只显示错误类型。
         info["error"] = f"生成失败（{type(exc).__name__}）"
     return info

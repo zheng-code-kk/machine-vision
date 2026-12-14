@@ -1,4 +1,4 @@
-"""智能选片界面。先交付选片结果，再生成可选的画面解读。"""
+"""先显示选片结果，按需生成LLaVA解读。"""
 
 import argparse
 from pathlib import Path
@@ -67,11 +67,11 @@ with gr.Blocks(title="智能选片系统") as demo:
             folder_input = gr.Textbox(label="输入测试组文件夹路径", placeholder="例如：./testA/A08")
             explain_input = gr.Checkbox(label="用本机LLaVA解释选片理由（不参与排序）",
                                          value=llava_model is not None, interactive=llava_model is not None)
-            run_btn = gr.Button("一键选片", variant="primary")
+            run_btn = gr.Button("开始选片", variant="primary")
             scene_output = gr.Textbox(label="场景与融合权重", lines=3)
             explanation_output = gr.Textbox(label="选片理由", lines=5)
         with gr.Column():
-            image_output = gr.Image(label="推荐保留的最佳原图")
+            image_output = gr.Image(label="首选照片")
 
     run_btn.click(fn=process_folder, inputs=[folder_input, explain_input],
                   outputs=[scene_output, image_output, explanation_output])

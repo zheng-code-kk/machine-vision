@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一键执行B分工：划分、提取特征、生成偏好对和训练场景标签模板。"""
+"""准备手工特征模型的训练和验证数据。"""
 
 from __future__ import annotations
 
@@ -13,13 +13,14 @@ from project_paths import ROOT_DIR
 from split_dataset import visible_group_dirs
 
 
-def run(command: list[str]) -> None:
+def run(script: str, *args: str | Path) -> None:
+    command = [sys.executable, str(ROOT_DIR / script), *map(str, args)]
     print("执行：", " ".join(command))
     subprocess.run(command, check=True)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="划分20组图片，生成可供小组模型使用的特征表和偏好对。")
+    parser = argparse.ArgumentParser(description="为手工特征模型划分训练集和验证集，生成特征表、偏好对及场景标注模板。")
     parser.add_argument("source", type=Path, help="包含20个原始组文件夹的目录")
     parser.add_argument("output", nargs="?", type=Path, default=ROOT_DIR / "data-local", help="生成到独立的data-local目录")
     parser.add_argument("--seed", type=int, default=2026, help="固定划分随机种子")
@@ -31,8 +32,6 @@ def main() -> None:
                                help="按testA说明保留每组GT作为选中候选，统一像素量和编码")
     args = parser.parse_args()
 
-    here = ROOT_DIR
-    py = sys.executable
     source = args.source
     preferences = []
     if args.output.exists():
@@ -46,18 +45,15 @@ def main() -> None:
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         source = prepared / "groups"
-        preferences = ["--preferences", str(prepared / "preferences.csv")]
-    run([py, str(here / "split_dataset.py"), str(source), str(args.output),
-         "--seed", str(args.seed), "--copy-mode", args.copy_mode])
+        preferences = ["--preferences", prepared / "preferences.csv"]
+    run("split_dataset.py", source, args.output, "--seed", str(args.seed), "--copy-mode", args.copy_mode)
     for split in ("train", "val"):
-        images = str(args.output / f"{split}_groups")
-        table = str(args.output / f"{split}_features.csv")
-        run([py, str(here / "features.py"), "--image-dir", images, "--out", table])
-    run([py, str(here / "make_pairs.py"), str(args.output / "train_features.csv"),
-         str(args.output / "train_pairs.csv"), *preferences])
-    run([py, str(here / "prepare_scene_labels.py"), str(args.output / "train_groups"),
-         str(args.output / "train_scene_labels.csv")])
-    print("自动化步骤完成。请人工填写train_scene_labels.csv，并运行校验命令。")
+        run("features.py", "--image-dir", args.output / f"{split}_groups",
+            "--out", args.output / f"{split}_features.csv")
+    run("make_pairs.py", args.output / "train_features.csv", args.output / "train_pairs.csv", *preferences)
+    labels = args.output / "train_scene_labels.csv"
+    run("prepare_scene_labels.py", args.output / "train_groups", labels)
+    print(f"已生成场景标注模板，请填写并校验 {labels}。")
 
 
 if __name__ == "__main__":

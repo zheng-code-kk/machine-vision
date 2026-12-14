@@ -1,4 +1,4 @@
-"""Regression test for image-to-score alignment in the selection pipeline."""
+"""检查分数和选片理由是否对应同一张照片。"""
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,7 +46,7 @@ class PipelineAlignmentTest(unittest.TestCase):
             self.assertEqual(Path(result["best_image"]).name, "a.JPG")
             self.assertEqual([Path(p).name for p in result["top3"]], ["a.JPG", "c.jpg", "d.png"])
             self.assertEqual(result["scene"], "建筑")
-            self.assertIn("推荐保留 a.JPG", result["explanation"])
+            self.assertIn("推荐保留a.JPG", result["explanation"])
             self.assertEqual(
                 {Path(p).name for p in classifier.image_probs.call_args.args[0]}, set(expected)
             )
@@ -62,7 +62,21 @@ class PipelineAlignmentTest(unittest.TestCase):
         ranked = [{"image_path": "/photos/12.jpg", "score": 9.0},
                   {"image_path": "/photos/2.jpg", "score": 1.0}]
         reason = generate_explanation("建筑", ranked, ranked[0]["image_path"], feats_df=feats)
-        self.assertIn("对焦与清晰度更为锐利", reason)
+        self.assertIn("与2.jpg相比，这张照片全图清晰度更高", reason)
+
+    def test_legacy_explanation_only_describes_measured_differences(self):
+        ranked = [{"image_name": "a.jpg"}, {"image_name": "b.jpg"}]
+        feats = pd.DataFrame({"image_name": ["b.jpg", "a.jpg"], "exposure": [0.4, 0.7]})
+        reason = generate_explanation("人像", ranked, "a.jpg", feats)
+        self.assertIn("平均亮度更高", reason)
+        self.assertNotIn("面部", reason)
+        self.assertNotIn("过曝", reason)
+
+    def test_legacy_explanation_skips_missing_or_ambiguous_rows(self):
+        ranked = [{"image_name": "a.jpg"}, {"image_name": "b.jpg"}]
+        for names in (["a.jpg"], ["a.jpg", "a.jpg", "b.jpg"]):
+            feats = pd.DataFrame({"image_name": names, "sharpness": range(len(names))})
+            self.assertEqual(generate_explanation("未知", ranked, "a.jpg", feats), "推荐保留a.jpg。")
 
     def test_folder_mismatch_is_rejected_before_scoring(self):
         with tempfile.TemporaryDirectory() as tmp:
