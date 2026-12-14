@@ -146,7 +146,8 @@ def main():
     try:
         feats, pairs, labels, feature_cols, groups = load_tables(args)
     except FileNotFoundError as exc:
-        ap.error(f"找不到训练输入：{exc.filename}。请先运行run_b.py并填写训练场景标签。")
+        ap.error(f"找不到训练输入：{exc.filename}。请检查--features、--pairs和--labels指定的路径。"
+                 "如需新建数据集，请运行prepare_legacy_data.py并填写训练场景标签。")
     scene_map = build_scene_map(labels, args.scene_col)
     missing = [g for g in groups if g not in scene_map]
     if missing:

@@ -2,7 +2,7 @@
 
 从同一拍摄组中选出一张推荐照片，返回前三名、实际评分依据和可选的LLaVA画面解读。
 
-> 仓库已包含训练数据和排序模型。默认使用仅在`testA`上训练的场景自适应双视角CLIP模型
+仓库已包含训练数据和排序模型。默认使用仅在`testA`上训练的场景自适应双视角CLIP模型。详见[选片模型与验证结果](MODEL.md)。
 
 ## 安装
 
@@ -50,7 +50,7 @@ python app.py --llava
 
 ### 评测和旧模型对照
 
-A集自检统一使用`eval_testA.py`。默认输出汇总和逐组CSV。原来的`evaluate_testA.py`对应下方第二条命令。自检会跳过LLaVA。A集已用于最终训练，报告成绩请用下一节的留一组交叉验证。
+A集自检统一使用`eval_testA.py`。默认输出汇总和逐组CSV。加`--summary-only`可只看汇总。自检会跳过LLaVA。A集已用于最终训练，报告成绩请用下一节的留一组交叉验证。
 
 ```bash
 python eval_testA.py
@@ -81,7 +81,7 @@ python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --o
 
 ## 数据与测试
 
-`testA/`保存119张原图，`data/`保存历史划分清单、特征表、偏好对和人工场景标注。历史15＋5流程按清单引用原图。组员提供的`testC/`单独保留，未参与本次正式训练。
+`testA/`保存119张原图，`data/`保存历史划分清单、特征表、偏好对和人工场景标注。历史15＋5流程按清单引用原图。`testC/`单独保留，未参与正式训练。
 
 ```bash
 python -m unittest discover
@@ -89,5 +89,7 @@ python test_contract.py
 ```
 
 ## 实验和历史版本
+
+复现旧版手工特征模型时，运行`python prepare_legacy_data.py testA`可在新目录中生成训练和验证数据。参数与标注步骤见[独立数据目录](experiments/README.md#独立数据目录)。默认CLIP模型使用上文的`prepare_candidates.py`。
 
 [实验说明](experiments/README.md)包括六种单视角消融实验、LLaVA复选、旧版手工模型和可选的OpenCV与绘图工具。正式训练默认使用场景自适应版，可通过`--dual-view`或`--motion-tilt`切换对照模型。
