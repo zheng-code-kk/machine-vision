@@ -6,20 +6,30 @@ import argparse
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageOps
 
-from features import _gray, _laplacian, list_images, rank_table
-from image_tilt import tilt_penalty
-from prepare_candidates import load_preferences, preferred_candidate, resize_testa_image, save_candidate_jpeg
-from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, EXPERIMENT_INPUTS, SCENES, SceneConditionalRanker
-from scene_classifier import get_classifier
-from split_dataset import visible_group_dirs
-from subject_features import subject_motion_blur
-
+from core.ranker import (
+    CLIP_RANKING_INPUTS,
+    DUAL_VIEW_INPUTS,
+    EXPERIMENT_INPUTS,
+    SCENES,
+    SceneConditionalRanker,
+)
+from core.scene_classifier import get_classifier
+from features.image_features import _gray, _laplacian, list_images, rank_table
+from features.image_tilt import tilt_penalty
+from features.subject_features import subject_motion_blur
+from preprocessing.make_pairs import build_pairs
+from preprocessing.prepare_candidates import (
+    load_preferences,
+    preferred_candidate,
+    resize_testa_image,
+    save_candidate_jpeg,
+)
+from preprocessing.split_dataset import visible_group_dirs
 
 # 顺序为中心裁剪、完整画幅、全图清晰度。两种场景识别器共用同一张表。
 FIXED_WEIGHTS = (0.55, 0.25, 0.20)
@@ -195,8 +205,7 @@ def train_clip_ranker(data_dir, out_model, *, ranking_input="clip_scene_adaptive
         raise ValueError("偏好对须覆盖划分清单中的全部训练组，且两端是不同的候选。")
     if not pairs.winner.eq(pairs.group_id.map(winners)).all():
         raise ValueError("偏好对的胜者必须与统一导出的选中图清单一致。")
-    from train import build_pairs
-    win, lose = build_pairs(feats, pairs, SimpleNamespace(winner_col="winner", loser_col="loser"))
+    win, lose = build_pairs(feats, pairs)
     if len(win) != len(pairs):
         raise ValueError("偏好对中有候选图未找到。")
 
@@ -352,7 +361,7 @@ def main(*, experiment_options=None):
     if args.clip_weight != 0.5 and ranking_input != "clip_motion_tilt":
         parser.error("自定义--clip-weight须配合--motion-tilt使用")
     options = dict(ranking_input=ranking_input, clip_weight=args.clip_weight, full_frame=args.full_frame)
-    model_name = "rank_model_clip_subject" if ranking_input == "clip" else f"rank_model_{ranking_input}"
+    model_name = "subject" if ranking_input == "clip" else ranking_input.removeprefix("clip_")
     suffix = ""
     if args.clip_weight != 0.5:
         suffix += f"_w{args.clip_weight:g}"

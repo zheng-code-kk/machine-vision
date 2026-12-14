@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from features import list_images
-from pipeline import run_pipeline
-from prepare_candidates import load_preferences, preferred_candidate
-from project_paths import DATA_DIR, MODEL_PATH, TESTA_DIR
+from core.project_paths import DATA_DIR, MODEL_PATH, TESTA_DIR
+from evaluation.metrics import evaluate_group, topk_hits
+from features.image_features import list_images
+from preprocessing.prepare_candidates import load_preferences, preferred_candidate
 
 
 def evaluate_5_groups(
@@ -42,22 +42,16 @@ def evaluate_5_groups(
         preferred = preferred_candidate(group_id, names, preferences)
         groups.append((group_dir, preferred))
 
-    top1_correct = top3_correct = 0
     print(f"评测模型：{model_path.resolve()}")
     if model_path.resolve() == MODEL_PATH and data_dir.resolve() == DATA_DIR.resolve():
         print("仓库自带的5组已参与双视角模型训练，本次结果仅供自检。")
     print(f"验证组：{val_groups}")
-    for group_dir, preferred in groups:
-        result = run_pipeline(str(group_dir), model_path=model_path, prepared=prepared, llava_model=None)
-        if "error" in result:
-            raise ValueError(f"{group_dir.name}评测失败：{result['error']}")
-        top1_correct += Path(result["best_image"]).name == preferred
-        top3_correct += any(Path(image).name == preferred for image in result["top3"])
-
-    total = len(groups)
+    ranks = [evaluate_group(group, preferred, model_path, prepared)[1] for group, preferred in groups]
+    hits = topk_hits(ranks)
+    total = len(ranks)
     print(f"有效组数：{total}")
-    print(f"Top-1准确率：{top1_correct}/{total}（{top1_correct / total:.2%}）")
-    print(f"Top-3命中率：{top3_correct}/{total}（{top3_correct / total:.2%}）")
+    print(f"Top-1准确率：{hits[1]}/{total}（{hits[1] / total:.2%}）")
+    print(f"Top-3命中率：{hits[3]}/{total}（{hits[3] / total:.2%}）")
 
 
 def main() -> None:

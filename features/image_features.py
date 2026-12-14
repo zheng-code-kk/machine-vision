@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from split_dataset import visible_group_dirs
+from preprocessing.split_dataset import visible_group_dirs
 
 IMG_EXTS: tuple[str, ...] = (
     ".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".webp", ".tif", ".tiff",

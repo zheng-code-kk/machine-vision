@@ -10,8 +10,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from features import list_images
-from split_dataset import visible_group_dirs
+from features.image_features import list_images
+from preprocessing.split_dataset import visible_group_dirs
 
 OPENCV_COLUMNS = [
     "group_id", "image_name", "sharpness", "exposure", "contrast",

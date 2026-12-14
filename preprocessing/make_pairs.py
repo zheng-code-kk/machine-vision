@@ -8,7 +8,27 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-from prepare_candidates import load_preferences, preferred_candidate
+from preprocessing.prepare_candidates import load_preferences, preferred_candidate
+
+
+def build_pairs(feats, pairs, winner_col="winner", loser_col="loser") -> tuple[list[int], list[int]]:
+    """把偏好对中的组名和文件名转换为特征表的行号。"""
+    idx = {(str(r.group_id), str(r.image_name)): i for i, r in enumerate(feats.itertuples())}
+    win, lose, bad = [], [], 0
+    for r in pairs.itertuples():
+        g = str(getattr(r, "group_id"))
+        k_w = (g, str(getattr(r, winner_col)))
+        k_l = (g, str(getattr(r, loser_col)))
+        if k_w not in idx or k_l not in idx:
+            bad += 1
+            continue
+        win.append(idx[k_w])
+        lose.append(idx[k_l])
+    if not win:
+        raise ValueError("没有一条偏好对能对上特征表的 (group_id, image_name)，请检查文件名是否一致")
+    if bad:
+        print(f"[警告] {bad} 条偏好对在特征表中找不到对应图片，已跳过")
+    return win, lose
 
 
 def parse_args() -> argparse.Namespace:

@@ -5,13 +5,13 @@ import argparse
 import datetime as dt
 import random
 import sys
-from typing import List, Tuple
 
 import numpy as np
 import pandas as pd
 
-from project_paths import DATA_DIR, LEGACY_MODEL_PATH, ROOT_DIR
-from ranker import SCENE_ALIASES, SceneConditionalRanker, canonical_scene, ranking_feature_columns
+from core.project_paths import DATA_DIR, LEGACY_MODEL_PATH, ROOT_DIR
+from core.ranker import SCENE_ALIASES, SceneConditionalRanker, canonical_scene, ranking_feature_columns
+from preprocessing.make_pairs import build_pairs
 
 
 def fail(msg: str):
@@ -49,25 +49,6 @@ def load_tables(args):
         print(f"[警告] 当前有{len(groups)}个训练组，默认划分为15组。请检查输入清单。")
 
     return feats, pairs, labels, feature_cols, groups
-
-
-def build_pairs(feats: pd.DataFrame, pairs: pd.DataFrame, args) -> Tuple[List[int], List[int]]:
-    idx = {(str(r.group_id), str(r.image_name)): i for i, r in enumerate(feats.itertuples())}
-    win, lose, bad = [], [], 0
-    for r in pairs.itertuples():
-        g = str(getattr(r, "group_id"))
-        k_w = (g, str(getattr(r, args.winner_col)))
-        k_l = (g, str(getattr(r, args.loser_col)))
-        if k_w not in idx or k_l not in idx:
-            bad += 1
-            continue
-        win.append(idx[k_w])
-        lose.append(idx[k_l])
-    if not win:
-        fail("没有一条偏好对能对上特征表的 (group_id, image_name)，请检查文件名是否一致")
-    if bad:
-        print(f"[警告] {bad} 条偏好对在特征表中找不到对应图片，已跳过")
-    return win, lose
 
 
 def build_scene_map(labels: pd.DataFrame, scene_col: str) -> dict[str, str | dict[str, float]]:
@@ -147,14 +128,17 @@ def main():
         feats, pairs, labels, feature_cols, groups = load_tables(args)
     except FileNotFoundError as exc:
         ap.error(f"找不到训练输入：{exc.filename}。请检查--features、--pairs和--labels指定的路径。"
-                 "如需新建数据集，请运行prepare_legacy_data.py并填写训练场景标签。")
+                 "如需新建数据集，请运行python -m preprocessing.prepare_legacy_data testA，再填写训练场景标签。")
     scene_map = build_scene_map(labels, args.scene_col)
     missing = [g for g in groups if g not in scene_map]
     if missing:
         fail(f"这些训练组没有场景标签：{missing}")
 
     scene_full = feats["group_id"].astype(str).map(scene_map).to_numpy()
-    win, lose = build_pairs(feats, pairs, args)
+    try:
+        win, lose = build_pairs(feats, pairs, args.winner_col, args.loser_col)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     print(f"训练集 {len(groups)} 组 / {len(feats)} 张图 / {len(win)} 条偏好对 / {len(feature_cols)} 个特征")
 

@@ -1,8 +1,8 @@
 """固定双视角排序头，比较组内固定融合、CLIP场景融合和可选的LLaVA场景融合。"""
 
 import argparse
-from copy import copy
 import json
+from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -10,14 +10,20 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from clip_ranker import PRESETS, adaptive_weights, group_scene_probs, _fit_preference_groups, _load_prepared_groups, score_images
-from features import rank_table
-from llava_explainer import LLAVA_MODEL, _load_model
-from prepare_candidates import prepare_candidates
-from project_paths import ROOT_DIR, TESTA_DIR
-from ranker import SCENES
-from scene_classifier import get_classifier
-
+from core.clip_ranker import (
+    PRESETS,
+    _fit_preference_groups,
+    _load_prepared_groups,
+    adaptive_weights,
+    group_scene_probs,
+    score_images,
+)
+from core.llava_explainer import LLAVA_MODEL, _load_model
+from core.project_paths import ROOT_DIR, TESTA_DIR
+from core.ranker import SCENES
+from core.scene_classifier import get_classifier
+from features.image_features import rank_table
+from preprocessing.prepare_candidates import prepare_candidates
 
 LABELS = {"人像": "person", "水面": "water", "建筑": "building", "物体": "object", "森林": "forest"}
 PROMPT = (

@@ -1,11 +1,11 @@
-"""用真实训练照片检查排序接口。运行：python test_contract.py"""
+"""用真实训练照片检查排序接口。运行：python -m tests.test_contract"""
 import numpy as np
 import pandas as pd
 
-from features import extract_folder
-from project_paths import DATA_DIR, TESTA_DIR
-from ranker import SCENES, load_model, predict_scores, rank_group
-from train import build_scene_map
+from core.project_paths import DATA_DIR, TESTA_DIR
+from core.ranker import SCENES, load_model, predict_scores, rank_group
+from experiments.legacy.train import build_scene_map
+from features.image_features import extract_folder
 
 
 def main():

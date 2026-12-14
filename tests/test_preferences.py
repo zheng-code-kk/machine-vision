@@ -1,17 +1,17 @@
 """Tests for exporting and evaluating annotated candidate images."""
 
+import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 from PIL import Image
 
-from evaluate_val import evaluate_5_groups
-from prepare_candidates import load_preferences, prepare_candidates
-from project_paths import MODEL_PATH, ROOT_DIR
+from core.project_paths import MODEL_PATH, ROOT_DIR
+from evaluation.evaluate_val import evaluate_5_groups
+from preprocessing.prepare_candidates import load_preferences, prepare_candidates
 
 
 class PreferencesTest(unittest.TestCase):
@@ -72,19 +72,19 @@ class PreferencesTest(unittest.TestCase):
             prepared.mkdir()
             (prepared / "preferences.csv").write_text("group_id,preferred_image\nA01,img_0001.jpg\n")
 
-            result = {"best_image": str(candidate), "top3": [str(candidate)]}
+            result = {"raw_scores": [{"image_name": candidate.name}]}
             output = StringIO()
-            with patch("evaluate_val.run_pipeline", return_value=result) as run, redirect_stdout(output):
+            with patch("evaluation.metrics.run_pipeline", return_value=result) as run, redirect_stdout(output):
                 evaluate_5_groups(data)
-            self.assertEqual(MODEL_PATH, ROOT_DIR / "rank_model_clip_scene_adaptive_all_groups.pkl")
+            self.assertEqual(MODEL_PATH, ROOT_DIR / "models" / "scene_adaptive.pkl")
             run.assert_called_once_with(str(group), model_path=MODEL_PATH, prepared=True, llava_model=None)
-            with patch("evaluate_val.run_pipeline", return_value=result) as run, redirect_stdout(output):
+            with patch("evaluation.metrics.run_pipeline", return_value=result) as run, redirect_stdout(output):
                 evaluate_5_groups(data, model_path=model)
             run.assert_called_once_with(str(group), model_path=model, prepared=True, llava_model=None)
             self.assertIn("Top-1准确率：1/1", output.getvalue())
 
             (group / "GT.jpg").touch()
-            with patch("evaluate_val.run_pipeline") as run:
+            with patch("evaluation.metrics.run_pipeline") as run:
                 with self.assertRaisesRegex(ValueError, "旧GT副本"):
                     evaluate_5_groups(data)
             run.assert_not_called()

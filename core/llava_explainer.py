@@ -2,14 +2,14 @@
 
 import re
 from functools import lru_cache
-from pathlib import Path
 from threading import Lock
 
 from PIL import Image, ImageOps
 
+from core.project_paths import CACHE_DIR
 
 LLAVA_MODEL = "llava-hf/llava-onevision-qwen2-0.5b-ov-hf"
-_LOCAL_CHECKPOINT = Path(__file__).resolve().parent / ".cache" / "llava-onevision"
+_LOCAL_CHECKPOINT = CACHE_DIR / "llava-onevision"
 _INFERENCE_LOCK = Lock()
 
 

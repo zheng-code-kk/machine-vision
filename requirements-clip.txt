@@ -1,4 +1,0 @@
-# 双视角及其他CLIP排序模型训练和推理所需依赖
-numpy>=1.26.4
-torch>=2.0
-transformers>=4.40

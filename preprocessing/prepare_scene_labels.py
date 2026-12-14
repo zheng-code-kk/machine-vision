@@ -7,9 +7,9 @@ import argparse
 import csv
 from pathlib import Path
 
-from project_paths import DATA_DIR, TESTA_DIR
-from ranker import SCENES
-from split_dataset import visible_group_dirs
+from core.project_paths import DATA_DIR, TESTA_DIR
+from core.ranker import SCENES
+from preprocessing.split_dataset import visible_group_dirs
 
 
 def parse_args() -> argparse.Namespace:

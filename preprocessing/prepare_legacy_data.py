@@ -8,13 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from prepare_candidates import prepare_candidates
-from project_paths import ROOT_DIR
-from split_dataset import visible_group_dirs
+from core.project_paths import ROOT_DIR
+from preprocessing.prepare_candidates import prepare_candidates
+from preprocessing.split_dataset import visible_group_dirs
 
 
-def run(script: str, *args: str | Path) -> None:
-    command = [sys.executable, str(ROOT_DIR / script), *map(str, args)]
+def run(module: str, *args: str | Path) -> None:
+    command = [sys.executable, "-m", module, *map(str, args)]
     print("执行：", " ".join(command))
     subprocess.run(command, check=True)
 
@@ -46,13 +46,13 @@ def main() -> None:
             parser.error(str(exc))
         source = prepared / "groups"
         preferences = ["--preferences", prepared / "preferences.csv"]
-    run("split_dataset.py", source, args.output, "--seed", str(args.seed), "--copy-mode", args.copy_mode)
+    run("preprocessing.split_dataset", source, args.output, "--seed", str(args.seed), "--copy-mode", args.copy_mode)
     for split in ("train", "val"):
-        run("features.py", "--image-dir", args.output / f"{split}_groups",
+        run("features.image_features", "--image-dir", args.output / f"{split}_groups",
             "--out", args.output / f"{split}_features.csv")
-    run("make_pairs.py", args.output / "train_features.csv", args.output / "train_pairs.csv", *preferences)
+    run("preprocessing.make_pairs", args.output / "train_features.csv", args.output / "train_pairs.csv", *preferences)
     labels = args.output / "train_scene_labels.csv"
-    run("prepare_scene_labels.py", args.output / "train_groups", labels)
+    run("preprocessing.prepare_scene_labels", args.output / "train_groups", labels)
     print(f"已生成场景标注模板，请填写并校验 {labels}。")
 
 

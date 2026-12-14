@@ -2,10 +2,11 @@
 
 from pathlib import Path
 
-
-ROOT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = Path(__file__).resolve().parents[1]
+MODELS_DIR = ROOT_DIR / "models"
+CACHE_DIR = ROOT_DIR / ".cache"
 DATA_DIR = ROOT_DIR / "data"
 TESTA_DIR = ROOT_DIR / "testA"
-MODEL_PATH = ROOT_DIR / "rank_model_clip_scene_adaptive_all_groups.pkl"
+MODEL_PATH = MODELS_DIR / "scene_adaptive.pkl"
 # 手工特征训练、权重图和表格打分接口仍使用独立的旧模型。
-LEGACY_MODEL_PATH = ROOT_DIR / "rank_model.pkl"
+LEGACY_MODEL_PATH = MODELS_DIR / "legacy.pkl"

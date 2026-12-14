@@ -12,7 +12,7 @@ from typing import Dict, Iterable, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from project_paths import LEGACY_MODEL_PATH
+from core.project_paths import LEGACY_MODEL_PATH
 
 SCENES: List[str] = ["人像", "水面", "建筑", "物体", "森林"]
 DUAL_VIEW_INPUTS = {"clip_dual_view", "clip_scene_adaptive"}
@@ -64,6 +64,15 @@ def scene_vector(scene_type) -> np.ndarray:
     vec = np.clip(vec, 0, None)
     s = vec.sum()
     return vec / s if s > 0 else np.full(len(SCENES), 1.0 / len(SCENES))
+
+
+class _RankerUnpickler(pickle.Unpickler):
+    """兼容迁移到core包之前保存的排序模型。"""
+
+    def find_class(self, module, name):
+        if (module, name) == ("ranker", "SceneConditionalRanker"):
+            return SceneConditionalRanker
+        return super().find_class(module, name)
 
 
 class SceneConditionalRanker:
@@ -195,11 +204,11 @@ class SceneConditionalRanker:
     @staticmethod
     def load(path: str | Path) -> "SceneConditionalRanker":
         with open(path, "rb") as f:
-            obj = pickle.load(f)
+            obj = _RankerUnpickler(f).load()
         if not isinstance(obj, SceneConditionalRanker):
             raise TypeError("不是 SceneConditionalRanker 模型文件")
         if getattr(obj, "scene_names", None) != tuple(SCENES):
-            raise ValueError(f"{path}的场景定义与当前代码不一致，请运行train.py重新训练。")
+            raise ValueError(f"{path}的场景定义与当前代码不一致，请按对应模型的训练步骤重新训练。")
         # 早期CLIP模型用全零矩阵表示未训练的场景权重。
         if getattr(obj, "ranking_input", None) in CLIP_RANKING_INPUTS:
             for head in (obj, getattr(obj, "full_frame_ranker", None)):

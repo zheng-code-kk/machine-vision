@@ -4,9 +4,10 @@ import argparse
 from pathlib import Path
 
 import gradio as gr
-from llava_explainer import LLAVA_MODEL
-from pipeline import add_explanation, run_pipeline
-from project_paths import MODEL_PATH, ROOT_DIR
+
+from core.llava_explainer import LLAVA_MODEL
+from core.pipeline import add_explanation, run_pipeline
+from core.project_paths import MODEL_PATH, ROOT_DIR
 
 model_path = MODEL_PATH
 prepared_input = False

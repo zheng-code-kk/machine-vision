@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from features import image_groups
-from pipeline import get_ranker, run_pipeline
-from prepare_candidates import load_preferences, preferred_candidate
-from project_paths import MODEL_PATH, TESTA_DIR
-from ranker import CLIP_RANKING_INPUTS, SCENES
-from scene_classifier import SCENE_METHODS, SCENE_SCHEMA, UNKNOWN_SCENE, get_scene_probs, probs_to_scene
+from core.pipeline import get_ranker
+from core.project_paths import MODEL_PATH, TESTA_DIR
+from core.ranker import CLIP_RANKING_INPUTS, SCENES
+from core.scene_classifier import SCENE_METHODS, SCENE_SCHEMA, UNKNOWN_SCENE, get_scene_probs, probs_to_scene
+from evaluation.metrics import evaluate_group, topk_hits
+from features.image_features import image_groups
+from preprocessing.prepare_candidates import load_preferences, preferred_candidate
 
 
 def _parse_soft(text: str) -> dict:
@@ -63,7 +64,7 @@ def evaluate_testA(model_path=MODEL_PATH, *, image_dir=TESTA_DIR, method="auto",
     model = get_ranker(model_path)
     use_clip = getattr(model, "ranking_input", None) in CLIP_RANKING_INPUTS
     if Path(image_dir).resolve() == TESTA_DIR and model_path == MODEL_PATH:
-        print("全部testA已用于训练，以下仅供自检。留一组交叉验证请使用clip_ranker.py。")
+        print("全部testA已用于训练，以下仅供自检。留一组交叉验证请使用python -m core.clip_ranker --data-dir data-dual --cross-validate。")
     rows, label_rows = [], []
     for group, names in image_groups(image_dir):
         if not names:
@@ -83,15 +84,9 @@ def evaluate_testA(model_path=MODEL_PATH, *, image_dir=TESTA_DIR, method="auto",
             probs, used = get_scene_probs(paths, method=method)
             override = probs_to_scene(probs)
 
-        result = run_pipeline(str(group), model_path=model_path, prepared=prepared,
-                              llava_model=None, scene_override=override)
-        if "error" in result:
-            raise ValueError(f"{gid}评测失败：{result['error']}")
+        result, rank = evaluate_group(group, gt, model_path, prepared, scene_override=override)
         scene = result["scene_probs"]
         ranked = result["raw_scores"]
-        rank = next((i for i, item in enumerate(ranked, 1) if item["image_name"] == gt), None)
-        if gt and rank is None:
-            raise ValueError(f"{gid}的GT未参与排序")
         ordered = sorted(scene.items(), key=lambda item: -item[1])
         label_rows.append({
             "group_id": gid, "scene": result["scene"], "method": used,
@@ -113,8 +108,7 @@ def evaluate_testA(model_path=MODEL_PATH, *, image_dir=TESTA_DIR, method="auto",
     ranks = [row["gt_rank"] for row in rows if row["gt_rank"] is not None]
     print(f"共{len(rows)}组，有效标注{len(ranks)}组")
     if ranks:
-        for k in (1, 3):
-            hits = sum(rank <= k for rank in ranks)
+        for k, hits in topk_hits(ranks).items():
             print(f"Top-{k}：{hits}/{len(ranks)}（{hits / len(ranks):.2%}）")
     return pd.DataFrame(rows), pd.DataFrame(label_rows)
 

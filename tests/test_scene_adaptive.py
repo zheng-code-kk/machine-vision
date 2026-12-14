@@ -1,16 +1,16 @@
 """验证自适应权重、评分依据与LLaVA解释之间的边界。"""
 
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
-from clip_ranker import PRESETS, adaptive_weights, score_images
-from llava_explainer import LLAVA_MODEL
-from pipeline import _ranking_evidence, add_explanation
-from project_paths import MODEL_PATH
-from ranker import SCENES, SceneConditionalRanker
+from core.clip_ranker import PRESETS, adaptive_weights, score_images
+from core.llava_explainer import LLAVA_MODEL
+from core.pipeline import _ranking_evidence, add_explanation
+from core.project_paths import MODEL_PATH
+from core.ranker import SCENES, SceneConditionalRanker
 
 
 class SceneAdaptiveTest(unittest.TestCase):
@@ -34,9 +34,9 @@ class SceneAdaptiveTest(unittest.TestCase):
         views = np.array([[[1.], [-1.]], [[-1.], [1.]]])
         for i in [0, 1, 0]:
             details = {}
-            with patch("clip_ranker._full_image_sharpness", side_effect=[0., 1.]), patch(
-                "clip_ranker.subject_motion_blur", side_effect=[0.5, None]
-            ), patch("clip_ranker.tilt_penalty", return_value=0.):
+            with patch("core.clip_ranker._full_image_sharpness", side_effect=[0., 1.]), patch(
+                "core.clip_ranker.subject_motion_blur", side_effect=[0.5, None]
+            ), patch("core.clip_ranker.tilt_penalty", return_value=0.):
                 scores, _, _ = score_images([None, None], views, model, ranking_input="clip_scene_adaptive",
                                             scene_probs=np.eye(5)[i], score_details=details)
             self.assertEqual(scores.argmax(), i)
@@ -59,7 +59,7 @@ class SceneAdaptiveTest(unittest.TestCase):
                               ("改选第二张。", "fallback"), ("2: 更好。", "fallback"),
                               ("这段文字尚未结束", "fallback"), ("", "fallback"),
                               (OSError(), "fallback"), (RuntimeError(), "fallback")]:
-            with self.subTest(reply=reply), patch("llava_explainer._describe") as describe:
+            with self.subTest(reply=reply), patch("core.llava_explainer._describe") as describe:
                 if isinstance(reply, Exception):
                     describe.side_effect = reply
                 else:

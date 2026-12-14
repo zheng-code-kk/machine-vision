@@ -6,12 +6,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from explanation import generate_explanation
-from features import attach_scores, ensure_same_images, extract_folder, list_images, rank_table
-from llava_explainer import LLAVA_MODEL, explain_selection
-from project_paths import MODEL_PATH
-from ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker, predict_scores
-from scene_classifier import UNKNOWN_SCENE, get_classifier
+from core.explanation import generate_explanation
+from core.llava_explainer import LLAVA_MODEL, explain_selection
+from core.project_paths import MODEL_PATH
+from core.ranker import CLIP_RANKING_INPUTS, DUAL_VIEW_INPUTS, SCENES, SceneConditionalRanker, predict_scores
+from core.scene_classifier import UNKNOWN_SCENE, get_classifier
+from features.image_features import attach_scores, ensure_same_images, extract_folder, list_images, rank_table
 
 
 def get_ranker(model_path: str | Path = MODEL_PATH):
@@ -88,7 +88,7 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
     penalty_flags = {}
     details = {}
     if use_clip:
-        from clip_ranker import encode_candidates, group_scene_probs, load_candidate_image, score_images
+        from core.clip_ranker import encode_candidates, group_scene_probs, load_candidate_image, score_images
 
         images = [load_candidate_image(path, prepared=prepared) for path in image_paths]
         dual_view = ranking_input in DUAL_VIEW_INPUTS

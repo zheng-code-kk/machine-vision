@@ -13,8 +13,9 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 import numpy as np
 import pandas as pd
 
-from features import image_groups
-from ranker import SCENES
+from core.project_paths import CACHE_DIR
+from core.ranker import SCENES
+from features.image_features import image_groups
 
 PROMPTS = {
     "人像": [
@@ -135,8 +136,7 @@ class ClipSceneClassifier:
 _MODEL_FAILED: set = set()  # 加载失败后直接使用全局权重，避免每组重试
 
 # 缓存键包含场景定义和提示词，修改类别或顺序后需要重新推理。
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
-_CACHE_FILE = os.path.join(_CACHE_DIR, "scene_probs.pkl")
+_CACHE_FILE = os.path.join(CACHE_DIR, "scene_probs.pkl")
 _PROB_CACHE: dict | None = None
 
 
@@ -153,7 +153,7 @@ def _load_cache() -> dict:
 
 def _save_cache() -> None:
     try:
-        os.makedirs(_CACHE_DIR, exist_ok=True)
+        os.makedirs(CACHE_DIR, exist_ok=True)
         tmp = _CACHE_FILE + ".tmp"
         with open(tmp, "wb") as f:
             pickle.dump(_PROB_CACHE, f)

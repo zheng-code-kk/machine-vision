@@ -19,20 +19,20 @@ python -m experiments --data-dir data-dual --cross-validate --subject
 |`--motion-blur`|只检查可靠主体内的方向性拖影|
 |`--tilt`|只检查有可靠参照线的倾斜|
 
-历史复选代码在`experiments/llava_reranker.py`。它只用于复现实验。正式应用通过`llava_explainer.py`解释已选照片。
+历史复选代码在`experiments/llava_reranker.py`。它只用于复现实验。正式应用通过`core/llava_explainer.py`解释已选照片。
 
 ## 手工特征与历史15＋5划分
 
-仓库内的`data/split_manifest.csv`记录训练组和验证组，直接引用`testA/`原图。独立生成的数据目录仍使用各自的`train_groups/`与`val_groups/`。原先的通用特征提取入口已合并到`features.py`。
+仓库内的`data/split_manifest.csv`记录训练组和验证组，直接引用`testA/`原图。独立生成的数据目录仍使用各自的`train_groups/`与`val_groups/`。原先的通用特征提取入口已合并到`features/image_features.py`。
 
 ```bash
-python prepare_scene_labels.py testA data/train_scene_labels.csv --validate
-python train.py
-python test_contract.py
-python evaluate_val.py --model rank_model.pkl
+python -m preprocessing.prepare_scene_labels testA data/train_scene_labels.csv --validate
+python -m experiments.legacy.train
+python -m tests.test_contract
+python -m evaluation.evaluate_val --model models/legacy.pkl
 ```
 
-`train.py`读取`data/train_features.csv`、`data/train_pairs.csv`和`data/train_scene_labels.csv`，默认生成`rank_model.pkl`与`experiments/legacy/train_log.txt`。手工特征接口仍支持`ranker.load_model`、`ranker.predict_scores`和`ranker.rank_group`。旧版15组留一组验证Top-1为8/15，独立的5组留出验证Top-1为2/5。
+`experiments/legacy/train.py`读取`data/train_features.csv`、`data/train_pairs.csv`和`data/train_scene_labels.csv`，默认会覆盖仓库的`models/legacy.pkl`与`experiments/legacy/train_log.txt`。手工特征接口仍支持`core.ranker.load_model`、`core.ranker.predict_scores`和`core.ranker.rank_group`。旧版15组留一组验证Top-1为8/15，独立的5组留出验证Top-1为2/5。
 
 ## 可选分析工具
 
@@ -46,13 +46,13 @@ python -m experiments.legacy.opencv_features testA opencv.csv
 
 ## 独立数据目录
 
-[手工特征数据准备脚本](../prepare_legacy_data.py)按15组训练、5组验证划分照片，生成特征表、偏好对和场景标注模板。默认输出到`data-local/`，自定义输出目录也须使用新路径。
+[手工特征数据准备脚本](../preprocessing/prepare_legacy_data.py)按15组训练、5组验证划分照片，生成特征表、偏好对和场景标注模板。默认输出到`data-local/`，自定义输出目录也须使用新路径。
 
 ```bash
-python prepare_legacy_data.py testA
+python -m preprocessing.prepare_legacy_data testA
 ```
 
-填写`data-local/train_scene_labels.csv`后，训练时用`--features`、`--pairs`和`--labels`指定新目录中的文件。`train.py`默认读取仓库的`data/`目录。
+填写`data-local/train_scene_labels.csv`后，训练时用`--features`、`--pairs`和`--labels`指定新目录中的文件。`experiments/legacy/train.py`默认读取仓库的`data/`目录。
 
 ### 按候选原图的选片清单训练和验证
 
@@ -63,12 +63,12 @@ python prepare_legacy_data.py testA
 若沿用同一批20组及相同的划分种子，可复用已有场景标签：
 
 ```bash
-python prepare_legacy_data.py /path/to/original-groups data-preferences --preferences /path/to/preferences.csv
-python train.py --features data-preferences/train_features.csv \
+python -m preprocessing.prepare_legacy_data /path/to/original-groups data-preferences --preferences /path/to/preferences.csv
+python -m experiments.legacy.train --features data-preferences/train_features.csv \
                 --pairs data-preferences/train_pairs.csv \
                 --labels data/train_scene_labels.csv \
                 --out-model data-preferences/rank_model.pkl --log data-preferences/train_log.txt
-python evaluate_val.py --data-dir data-preferences --model data-preferences/rank_model.pkl
+python -m evaluation.evaluate_val --data-dir data-preferences --model data-preferences/rank_model.pkl
 ```
 
 验证时自动读取数据目录下的`prepared/preferences.csv`，也可用`--preferences`指定清单。要评测刚训练的手工特征模型，请显式传入`--model`。
@@ -76,5 +76,5 @@ python evaluate_val.py --data-dir data-preferences --model data-preferences/rank
 随`testA`发布的说明将`GT.jpg`标为最终选中的照片，编号PNG为同组的其他候选。只有这套数据时，可使用`--testa-gt`导入。整组采用统一JPEG编码和约3.69万像素的预算，保持宽高比，选中项写入独立清单。此前已经形成的导出痕迹可能仍留在像素里。
 
 ```bash
-python prepare_legacy_data.py /path/to/testA data-preferences --testa-gt
+python -m preprocessing.prepare_legacy_data /path/to/testA data-preferences --testa-gt
 ```

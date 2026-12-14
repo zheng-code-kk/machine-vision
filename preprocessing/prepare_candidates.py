@@ -9,7 +9,7 @@ import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from split_dataset import visible_group_dirs
+from preprocessing.split_dataset import visible_group_dirs
 
 
 def resize_testa_image(rgb):
@@ -46,7 +46,7 @@ def load_preferences(path: Path) -> dict[str, str]:
 def preferred_candidate(group_id: str, names: list[str], preferences: dict[str, str] | None,
                         *, allow_unlabeled: bool = False) -> str | None:
     """所有入口共用真值规则。仅预测时允许无GT，显式清单始终要求有效标注。"""
-    from features import find_gt
+    from features.image_features import find_gt
 
     legacy_files = find_gt(names)
     if preferences is None:
@@ -69,7 +69,7 @@ def prepare_candidates(source: Path, preferences_path: Path | None, output: Path
     """选片清单存在时使用原图文件名，否则以testA中的GT作为选中候选。"""
     from PIL import Image, ImageOps
 
-    from features import list_images
+    from features.image_features import list_images
 
     source = source.resolve()
     output = output.resolve()

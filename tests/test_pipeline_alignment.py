@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-import pipeline
-from explanation import generate_explanation
-from ranker import SCENES
+from core import pipeline
+from core.explanation import generate_explanation
+from core.ranker import SCENES
 
 
 class PipelineAlignmentTest(unittest.TestCase):

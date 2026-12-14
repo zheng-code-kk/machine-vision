@@ -3,10 +3,10 @@
 import numpy as np
 from PIL import Image
 
-from clip_ranker import _standardize, _full_image_sharpness, apply_penalties
-from features import _gray, _laplacian
-from image_tilt import tilt_penalty
-from subject_features import _foreground_mask, _subject_interior, subject_motion_blur
+from core.clip_ranker import _full_image_sharpness, _standardize, apply_penalties
+from features.image_features import _gray, _laplacian
+from features.image_tilt import tilt_penalty
+from features.subject_features import _foreground_mask, _subject_interior, subject_motion_blur
 
 
 def subject_framing(image: Image.Image) -> tuple[float, float] | None:
