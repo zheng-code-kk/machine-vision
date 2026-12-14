@@ -1,6 +1,6 @@
 # 历史实验与复现
 
-所有命令从仓库根目录执行。先按[主说明](../README.md#复现场景自适应模型)生成`data-dual/prepared`。正式模型和实验共用相同的候选预处理、留组划分和偏好训练函数。
+所有命令从仓库根目录执行。复现CLIP实验前，先按[主说明](../README.md#复现场景自适应模型)生成`data-dual/prepared`。正式模型和实验共用相同的候选预处理、留组划分和偏好训练函数。
 
 ## 单视角实验
 
@@ -46,7 +46,13 @@ python -m experiments.legacy.opencv_features testA opencv.csv
 
 ## 独立数据目录
 
-`python run_b.py testA`默认在新的`data-local/`目录生成划分和标注模板，避免改写仓库中的人工标注。自定义输出目录也须使用新路径。
+[手工特征数据准备脚本](../prepare_legacy_data.py)按15组训练、5组验证划分照片，生成特征表、偏好对和场景标注模板。默认输出到`data-local/`，自定义输出目录也须使用新路径。
+
+```bash
+python prepare_legacy_data.py testA
+```
+
+填写`data-local/train_scene_labels.csv`后，训练时用`--features`、`--pairs`和`--labels`指定新目录中的文件。`train.py`默认读取仓库的`data/`目录。
 
 ### 按候选原图的选片清单训练和验证
 
@@ -57,7 +63,7 @@ python -m experiments.legacy.opencv_features testA opencv.csv
 若沿用同一批20组及相同的划分种子，可复用已有场景标签：
 
 ```bash
-python run_b.py /path/to/original-groups data-preferences --preferences /path/to/preferences.csv
+python prepare_legacy_data.py /path/to/original-groups data-preferences --preferences /path/to/preferences.csv
 python train.py --features data-preferences/train_features.csv \
                 --pairs data-preferences/train_pairs.csv \
                 --labels data/train_scene_labels.csv \
@@ -70,5 +76,5 @@ python evaluate_val.py --data-dir data-preferences --model data-preferences/rank
 随`testA`发布的说明将`GT.jpg`标为最终选中的照片，编号PNG为同组的其他候选。只有这套数据时，可使用`--testa-gt`导入。整组采用统一JPEG编码和约3.69万像素的预算，保持宽高比，选中项写入独立清单。此前已经形成的导出痕迹可能仍留在像素里。
 
 ```bash
-python run_b.py /path/to/testA data-preferences --testa-gt
+python prepare_legacy_data.py /path/to/testA data-preferences --testa-gt
 ```
