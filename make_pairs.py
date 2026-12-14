@@ -8,7 +8,6 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-from features import is_gt
 from prepare_candidates import load_preferences, preferred_candidate
 
 
@@ -35,13 +34,7 @@ def main() -> None:
     pairs: list[dict[str, object]] = []
     for group_id in sorted(grouped):
         names = grouped[group_id]
-        if preferences is None:
-            gt_names = [name for name in names if is_gt(name)]
-            if len(gt_names) != 1:
-                raise ValueError(f"{group_id}应且只能有一个GT图片，实际为{gt_names}")
-            winner = gt_names[0]
-        else:
-            winner = preferred_candidate(group_id, names, preferences)
+        winner = preferred_candidate(group_id, names, preferences)
         for loser in sorted(name for name in names if name != winner):
             pairs.append({
                 "group_id": group_id,

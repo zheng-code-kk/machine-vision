@@ -130,7 +130,8 @@ def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
             item["contributions"] = row.contributions
         if hasattr(row, "subject_completeness"):
             item["subject_sharpness_used"] = bool(row.subject_sharpness_used)
-            item["subject_completeness"] = float(row.subject_completeness)
+            if np.isfinite(row.subject_completeness):
+                item["subject_completeness"] = float(row.subject_completeness)
         item.update({name: bool(getattr(row, name)) for name in penalty_flags})
         results.append(item)
 

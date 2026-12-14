@@ -279,7 +279,7 @@ class SubjectRankingTest(unittest.TestCase):
 
         stripe = Image.new("RGB", (160, 160), "#eeeeee")
         ImageDraw.Draw(stripe).rectangle((0, 55, 159, 104), fill="#3559a0")
-        self.assertEqual(quality(stripe), (None, 1.0))
+        self.assertEqual(quality(stripe), (None, None))
 
     def test_pipeline_reuses_candidate_clip_embeddings_and_returns_original_path(self):
         classifier = Mock()
@@ -301,6 +301,9 @@ class SubjectRankingTest(unittest.TestCase):
         classifier.probabilities_from_embeddings.assert_called_once_with(embeddings)
         self.assertEqual(result["best_image"], str(group / "b.png"))
         self.assertFalse(result["raw_scores"][0]["subject_sharpness_used"])
+        self.assertNotIn("subject_completeness", result["raw_scores"][0])
+        self.assertIn("未评估完整度", result["explanation"])
+        np.testing.assert_allclose([row["score"] for row in result["raw_scores"]], [.475, -.475])
 
     def test_clip_full_model_uses_equal_weights_without_subject_extraction(self):
         classifier = Mock()

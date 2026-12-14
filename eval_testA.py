@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from features import find_gt, image_groups
+from features import image_groups
 from pipeline import get_ranker, run_pipeline
 from prepare_candidates import load_preferences, preferred_candidate
 from project_paths import MODEL_PATH, TESTA_DIR
@@ -69,13 +69,7 @@ def evaluate_testA(model_path=MODEL_PATH, *, image_dir=TESTA_DIR, method="auto",
         if not names:
             continue
         gid = group.name
-        if preferences is not None:
-            gt = preferred_candidate(gid, names, preferences)
-        else:
-            matches = find_gt(names)
-            if len(matches) > 1:
-                raise ValueError(f"{gid}包含多个GT文件：{matches}")
-            gt = matches[0] if matches else None
+        gt = preferred_candidate(gid, names, preferences, allow_unlabeled=True)
 
         if labels is not None and gid in labels:
             override = labels[gid]

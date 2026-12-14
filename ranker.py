@@ -219,6 +219,12 @@ class SceneConditionalRanker:
             raise TypeError("不是 SceneConditionalRanker 模型文件")
         if getattr(obj, "scene_names", None) != tuple(SCENES):
             raise ValueError(f"{path}的场景定义与当前代码不一致，请运行train.py重新训练。")
+        # 早期CLIP权重把未训练的场景项存成全零矩阵。两个视角都兼容旧文件，
+        # 保留真正拟合过的场景项和手工特征模型。
+        if getattr(obj, "ranking_input", None) in CLIP_RANKING_INPUTS:
+            for head in (obj, getattr(obj, "full_frame_ranker", None)):
+                if head is not None and head.w_scene is not None and not np.any(head.w_scene):
+                    head.w_scene = None
         return obj
 
 

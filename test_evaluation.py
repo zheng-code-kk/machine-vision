@@ -10,16 +10,49 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 
-from eval_testA import evaluate_testA
+from eval_testA import _load_labels, evaluate_testA
 from evaluate_val import evaluate_5_groups
 from features import find_gt, image_groups
 from pipeline import run_pipeline
+from prepare_candidates import preferred_candidate
 from project_paths import MODEL_PATH, TESTA_DIR
 from ranker import SceneConditionalRanker
 from scene_classifier import list_groups
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_eval_auto_global_and_saved_labels_use_the_reported_weights(self):
+        encoded = Mock()
+        encoded.cpu.return_value.numpy.return_value = np.zeros((2, 2, 512))
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "pipeline.get_classifier"
+        ), patch("clip_ranker.encode_candidates", return_value=encoded), patch(
+            "clip_ranker.group_scene_probs", return_value=np.array([.25, .75, 0., 0., 0.])
+        ) as classify, contextlib.redirect_stdout(io.StringIO()):
+            for name in ("gT.JpEg", "other.png"):
+                Image.new("RGB", (32, 32), "gray").save(Path(tmp) / name)
+            auto, labels = evaluate_testA(image_dir=tmp)
+            path = Path(tmp) / "labels.csv"
+            labels.to_csv(path, index=False)
+            fixed, _ = evaluate_testA(image_dir=tmp, method="global")
+            replay, _ = evaluate_testA(image_dir=tmp, labels=_load_labels(path))
+            with self.assertRaisesRegex(ValueError, "不可同时使用"):
+                evaluate_testA(image_dir=tmp, method="global", labels=_load_labels(path))
+        classify.assert_called_once()
+        cols = ["center", "full_frame", "sharpness"]
+        np.testing.assert_allclose(fixed[cols], [[.55, .25, .2]])
+        np.testing.assert_allclose(auto[cols], [[.4875, .30, .2125]])
+        np.testing.assert_allclose(replay[cols], auto[cols])
+        self.assertEqual(auto.iloc[0]["gt"], "gT.JpEg")
+
+    def test_only_prediction_allows_missing_ground_truth(self):
+        names = ["first.jpg", "second.png"]
+        self.assertIsNone(preferred_candidate("A01", names, None, allow_unlabeled=True))
+        with self.assertRaisesRegex(ValueError, "缺少GT"):
+            preferred_candidate("A01", names, None)
+        with self.assertRaisesRegex(ValueError, "清单中缺失"):
+            preferred_candidate("A01", names, {}, allow_unlabeled=True)
+
     def test_global_and_reused_scene_control_the_actual_score(self):
         model = SceneConditionalRanker.load(MODEL_PATH)
         clf = Mock()
@@ -80,3 +113,20 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(model.w_scene)
         np.testing.assert_allclose(model.predict_scores(data, None), model.predict_scores(data, "人像"))
         self.assertEqual(model.effective_weights().shape, (5, 2))
+
+    def test_load_removes_only_zero_clip_matrices_in_either_view(self):
+        model = SceneConditionalRanker.load(MODEL_PATH)
+        inputs = np.ones((2, 512))
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / "old.pkl"
+            for head in (model, model.full_frame_ranker):
+                head.w_scene = np.zeros((5, 512))
+            model.save(checkpoint)
+            loaded = SceneConditionalRanker.load(checkpoint)
+            for old, new in ((model, loaded), (model.full_frame_ranker, loaded.full_frame_ranker)):
+                self.assertIsNone(new.w_scene)
+                np.testing.assert_allclose(old.predict_scores(inputs, "建筑"), new.predict_scores(inputs, "建筑"))
+            model.full_frame_ranker.w_scene[0, 0] = .5
+            model.save(checkpoint)
+            loaded = SceneConditionalRanker.load(checkpoint)
+            np.testing.assert_array_equal(loaded.full_frame_ranker.w_scene, model.full_frame_ranker.w_scene)

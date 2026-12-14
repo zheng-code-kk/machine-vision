@@ -75,7 +75,6 @@ class ClipSceneClassifier:
         self.model_name = model_name
         self.model = CLIPModel.from_pretrained(model_name).to(device).eval()
         self.processor = CLIPProcessor.from_pretrained(model_name)
-        self.prompt_embeds, self.prompt_owner = self._encode_prompts()
 
     def _as_tensor(self, out):
         """兼容不同 transformers 版本：张量 / ModelOutput / tuple 都能取到 embedding。"""
@@ -93,9 +92,9 @@ class ClipSceneClassifier:
     def _normalize(self, x):
         return x / x.norm(dim=-1, keepdim=True).clamp_min(1e-6)
 
-    def _encode_prompts(self):
-        """把每个类别的 prompt 全部编码，按类别求 logit 均值（比先平均 embedding 更稳）。"""
-        import numpy as np
+    @cached_property
+    def _scene_prompts(self):
+        """仅在自动分类时编码场景提示，保留每条提示对应的类别。"""
         texts, owner = [], []
         for k, scene in enumerate(SCENES):
             for t in PROMPTS[scene]:
@@ -125,8 +124,9 @@ class ClipSceneClassifier:
         return torch.cat(batches)
 
     def probabilities_from_embeddings(self, embeddings):
-        logits = (100.0 * embeddings @ self.prompt_embeds.T).cpu().numpy()
-        cls_logits = np.stack([logits[:, self.prompt_owner == k].mean(axis=1)
+        prompt_embeds, prompt_owner = self._scene_prompts
+        logits = (100.0 * embeddings @ prompt_embeds.T).cpu().numpy()
+        cls_logits = np.stack([logits[:, prompt_owner == k].mean(axis=1)
                                for k in range(len(SCENES))], axis=1)
         cls_logits -= cls_logits.max(axis=1, keepdims=True)
         probs = np.exp(cls_logits)

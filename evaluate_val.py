@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from features import find_gt, list_images
+from features import list_images
 from pipeline import run_pipeline
 from prepare_candidates import load_preferences, preferred_candidate
 from project_paths import DATA_DIR, MODEL_PATH, TESTA_DIR
@@ -39,13 +39,7 @@ def evaluate_5_groups(
     for group_id in val_groups:
         group_dir = val_dir / group_id
         names = list_images(str(group_dir))
-        if preferences is None:
-            gts = find_gt(names)
-            if len(gts) != 1:
-                raise ValueError(f"{group_id}应有一张旧版GT图片，或使用--preferences指定选中图清单。")
-            preferred = gts[0]
-        else:
-            preferred = preferred_candidate(group_id, names, preferences)
+        preferred = preferred_candidate(group_id, names, preferences)
         groups.append((group_dir, preferred))
 
     top1_correct = top3_correct = 0

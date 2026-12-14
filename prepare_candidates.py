@@ -43,11 +43,20 @@ def load_preferences(path: Path) -> dict[str, str]:
     return preferences
 
 
-def preferred_candidate(group_id: str, names: list[str], preferences: dict[str, str]) -> str:
-    """核对选中图，避免旧GT副本混入按选片清单构建的候选集。"""
+def preferred_candidate(group_id: str, names: list[str], preferences: dict[str, str] | None,
+                        *, allow_unlabeled: bool = False) -> str | None:
+    """所有入口共用真值规则。仅预测时允许无GT，显式清单始终要求有效标注。"""
     from features import find_gt
 
     legacy_files = find_gt(names)
+    if preferences is None:
+        if len(legacy_files) > 1:
+            raise ValueError(f"{group_id}包含多个GT文件：{legacy_files}")
+        if legacy_files:
+            return legacy_files[0]
+        if allow_unlabeled:
+            return None
+        raise ValueError(f"{group_id}缺少GT图片，请提供一张GT图片或指定选中图清单。")
     if legacy_files:
         raise ValueError(f"{group_id}的候选集中仍有旧GT副本：{legacy_files}。请使用统一导出的候选图。")
     preferred = preferences.get(group_id)
@@ -60,7 +69,7 @@ def prepare_candidates(source: Path, preferences_path: Path | None, output: Path
     """选片清单存在时使用原图文件名，否则以testA中的GT作为选中候选。"""
     from PIL import Image, ImageOps
 
-    from features import find_gt, list_images
+    from features import list_images
 
     source = source.resolve()
     output = output.resolve()
@@ -77,13 +86,7 @@ def prepare_candidates(source: Path, preferences_path: Path | None, output: Path
     candidates = {}
     for group in groups:
         names = list_images(str(group), exclude_gt=preferences is not None)
-        if preferences is None:
-            selected = find_gt(names)
-            if len(selected) != 1:
-                raise ValueError(f"{group.name}应有一张testA选中图，实际为：{selected}")
-            preferred = selected[0]
-        else:
-            preferred = preferred_candidate(group.name, names, preferences)
+        preferred = preferred_candidate(group.name, names, preferences)
         if len(names) < 2:
             raise ValueError(f"{group.name}至少需要两张候选原图。")
         candidates[group] = names, preferred
