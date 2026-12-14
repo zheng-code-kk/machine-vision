@@ -41,21 +41,57 @@ def _override_probs(scene):
 
 
 def _ranking_evidence(results):
-    """找出首选与第二名之间加权分差最大的一项。"""
+    """解释首选与第二名的加权分差。CLIP偏好不能证明表情、对焦或遮挡情况。"""
     if len(results) == 1:
-        return "本组只有一张照片。"
+        return "本组只有一张照片，没有其他候选可比较。"
     first, second = results[:2]
-    if first["score"] == second["score"]:
-        return "前两张综合得分相同。"
-    reasons = {
-        "center": "中心裁剪的CLIP评分更高",
-        "full_frame": "完整画幅的CLIP评分更高",
-        "sharpness": "全图清晰度更高",
-        "penalty": "拖影或倾斜扣分更少",
+    margin = first["score"] - second["score"]
+    if margin == 0:
+        return "前两张综合得分相同，建议对照原图再选。"
+
+    labels = {
+        "center": "中心裁剪评分",
+        "full_frame": "完整画幅评分",
+        "sharpness": "全图清晰度",
+        "penalty": "拖影和倾斜扣分",
     }
-    gap = {k: v - second["contributions"][k] for k, v in first["contributions"].items()}
-    key = max(gap, key=gap.get)
-    return f"和第二名相比，这张照片的{reasons[key]}。"
+    gaps = {key: value - second["contributions"][key]
+            for key, value in first["contributions"].items()}
+    lead = max(gaps, key=gaps.get)
+    other = second.get("image_name", "")
+    if margin < 0.005 or gaps[lead] < 0.005:
+        return f"与第二名{other}的综合分差只有{margin:.4g}分，两张非常接近，建议对照原图再选。"
+
+    summary = f"综合分比第二名{other}高{margin:.2f}分。"
+    if lead == "penalty":
+        main = f"主要原因是拖影和倾斜合计少扣了{gaps[lead]:.2f}分。"
+    else:
+        main = f"主要优势是{labels[lead]}，这一项加权后领先{gaps[lead]:.2f}分。"
+
+    # 画面中央和完整画幅都领先时，说明清晰度在这次选择中起了什么作用。
+    if (lead in ("center", "full_frame") and min(gaps.get("center", 0), gaps.get("full_frame", 0)) >= 0.005
+            and "sharpness" in gaps and abs(gaps.get("penalty", 0)) < 0.005):
+        if gaps["sharpness"] <= -0.01:
+            detail = "虽然第二名的全图清晰度更高，但首选在中心裁剪和完整画幅两项上的优势抵消了这部分差距。"
+        elif abs(gaps["sharpness"]) < 0.01:
+            detail = "两张的全图清晰度接近，首选在中心裁剪和完整画幅两项上的得分都更高。"
+        else:
+            detail = "另一个视角的评分和全图清晰度也都高于第二名。"
+        return summary + "\n" + main + detail
+
+    rest = {key: gap for key, gap in gaps.items() if key != lead and abs(gap) >= 0.005}
+    if not rest:
+        return summary + "\n" + main + "其他项目的分差都很小。"
+    key = min(rest, key=rest.get) if min(rest.values()) < 0 else max(rest, key=rest.get)
+    delta = rest[key]
+    if key == "penalty":
+        change = "少扣" if delta > 0 else "多扣"
+        detail = f"拖影和倾斜合计{change}了{abs(delta):.2f}分。"
+    elif delta < 0:
+        detail = f"第二名的{labels[key]}高出{abs(delta):.2f}分，但综合分仍较低。"
+    else:
+        detail = f"{labels[key]}也领先{delta:.2f}分。"
+    return summary + "\n" + main + detail
 
 
 def add_explanation(result, model_name=LLAVA_MODEL, *, local_only=True):
@@ -63,14 +99,14 @@ def add_explanation(result, model_name=LLAVA_MODEL, *, local_only=True):
     info = explain_selection(result["best_image"], result.get("ranking_evidence", "综合得分最高"),
                              model_name, local_only=local_only)
     if info["status"] == "generated":
-        extra = "LLaVA画面解读：" + info["reason"]
+        extra = "画面细节：" + info["reason"]
     else:
         extra = f"仅展示评分依据（{info['error']}）。"
     return {**result, "llava": info, "explanation": result["explanation"] + "\n" + extra}
 
 
 def run_pipeline(group_folder_path: str, model_path: str | Path = MODEL_PATH, *,
-                 prepared: bool = False, llava_model: str | Path | None = LLAVA_MODEL,
+                 prepared: bool = False, llava_model: str | Path | None = None,
                  local_only: bool = True, scene_override: dict[str, float] | None = None):
     """scene_override为None时自动识别，空字典关闭场景融合，其他字典指定场景分布。"""
     image_names = list_images(group_folder_path) if Path(group_folder_path).is_dir() else []
