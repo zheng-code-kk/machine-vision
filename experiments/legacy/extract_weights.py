@@ -6,12 +6,13 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from project_paths import LEGACY_MODEL_PATH
-from ranker import SceneConditionalRanker
+from core.project_paths import LEGACY_MODEL_PATH
+from core.ranker import SceneConditionalRanker
 
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Hiragino Sans GB", "Arial Unicode MS", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
