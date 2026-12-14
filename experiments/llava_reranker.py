@@ -5,8 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
-
-from llava_explainer import LLAVA_MODEL, _INFERENCE_LOCK, _load_model
+from core.llava_explainer import _INFERENCE_LOCK, LLAVA_MODEL, _load_model
 
 
 class InvalidLlavaReply(ValueError):
