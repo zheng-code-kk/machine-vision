@@ -1,0 +1,294 @@
+"""第二层消融：改表征、改训练规模、改场景来源。每项单独跑，比第一层慢。
+
+前置同上：
+    python -m preprocessing.prepare_candidates testA data-dual/prepared --testa-gt
+
+用法：
+    python -m experiments.ablation_model l2            # L2 正则强度
+    python -m experiments.ablation_model pairs         # 训练对规模
+    python -m experiments.ablation_model pixels        # 像素/手工特征基线（完全不用CLIP）
+    python -m experiments.ablation_model random-clip   # 随机初始化CLIP（破坏预训练语义）
+    python -m experiments.ablation_model oracle        # 用真值场景（场景识别的上界）
+
+产物：results/ablation_model_<command>.csv
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from PIL import Image, ImageOps
+
+import core.clip_ranker as cr
+from core.project_paths import ROOT_DIR
+from features.image_features import rank_table
+
+OUT_DIR = ROOT_DIR / "results"
+
+
+# ---------------------------------------------------------------- 工具
+
+
+def load_groups(data_dir: Path):
+    return cr._load_prepared_groups(data_dir / "prepared", dual_view=True)
+
+
+def summarize(ranks, sizes):
+    ranks = np.asarray(ranks, dtype=float)
+    sizes = np.asarray(sizes, dtype=float)
+    return {
+        "top1": int((ranks <= 1).sum()),
+        "top3": int((ranks <= 3).sum()),
+        "mean_rank": round(float(ranks.mean()), 3),
+        "pairwise": round(float(((sizes - ranks) / (sizes - 1)).mean()), 4),
+    }
+
+
+def rank_from_scores(names, preferred, scores):
+    table = rank_table(pd.DataFrame({"image_name": names, "score": scores}))
+    return int(table.loc[table.image_name.eq(preferred), "rank"].iloc[0])
+
+
+def all_pairs(groups, ratio=1.0, rng=None):
+    """每组“选中图 vs 其余每张”，可选按比例抽样偏好对。"""
+    win, lose = [], []
+    offset = 0
+    for group in groups:
+        winner = group.names.index(group.preferred)
+        for index in range(len(group.names)):
+            if index != winner:
+                win.append(offset + winner)
+                lose.append(offset + index)
+        offset += len(group.names)
+    if ratio < 1.0 and rng is not None and len(win) > 1:
+        keep = max(1, int(round(len(win) * ratio)))
+        picked = rng.choice(len(win), size=keep, replace=False)
+        win = [win[i] for i in picked]
+        lose = [lose[i] for i in picked]
+    return win, lose
+
+
+def save(frame: pd.DataFrame, name: str) -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"ablation_model_{name}.csv"
+    frame.to_csv(path, index=False, encoding="utf-8-sig")
+    print(f"\n{path}")
+
+
+# ---------------------------------------------------------------- L2 正则
+
+
+def run_l2(data_dir: Path) -> None:
+    from core.ranker import SceneConditionalRanker
+
+    groups = load_groups(data_dir)
+    rows = []
+    for l2 in (0.01, 0.1, 1.0, 10.0, 100.0):
+        def fit(embeddings, win, lose, l2=l2):
+            model = SceneConditionalRanker(l2=l2, lr=0.05, epochs=200, seed=42)
+            model.fit(embeddings, None, win, lose)
+            return model
+
+        saved = cr._fit_clip_ranker
+        cr._fit_clip_ranker = fit
+        try:
+            table = cr.cross_validate_groups(groups, ranking_input="clip_dual_view")
+        finally:
+            cr._fit_clip_ranker = saved
+
+        rows.append({"l2": l2, **summarize(table.preferred_rank.values, table.n_images.values)})
+        print(f"l2={l2}: Top-1={rows[-1]['top1']}/20")
+
+    save(pd.DataFrame(rows), "l2")
+
+
+# ---------------------------------------------------------------- 训练对规模
+
+
+def run_pairs(data_dir: Path, seeds: int = 3) -> None:
+    groups = load_groups(data_dir)
+    rows = []
+    for ratio in (1.0, 0.75, 0.5, 0.25):
+        collected = []
+        for seed in range(seeds):
+            rng = np.random.default_rng(seed)
+            ranks, sizes = [], []
+            for held in groups:
+                training = [g for g in groups if g.group_id != held.group_id]
+                win, lose = all_pairs(training, ratio, rng)
+                model = cr._fit_views(training, win, lose, "clip_dual_view")
+                scores, _, _ = cr.score_images(held.images, held.embeddings, model,
+                                               ranking_input="clip_dual_view")
+                ranks.append(rank_from_scores(held.names, held.preferred, scores))
+                sizes.append(len(held.names))
+            collected.append(ranks)
+        mean_ranks = np.mean(np.asarray(collected, dtype=float), axis=0)
+        row = {"pair_ratio": ratio,
+               "pairs": int(round(sum(len(g.names) - 1 for g in groups) * ratio))}
+        row.update(summarize(mean_ranks, sizes))
+        rows.append(row)
+        print(f"保留{ratio:.0%}偏好对：Top-1={row['top1']}/20")
+
+    save(pd.DataFrame(rows), "pairs")
+
+
+# ---------------------------------------------------------------- 像素基线
+
+
+def _pixel_feature(image, size: int = 16):
+    grid = np.asarray(image.convert("L").resize((size, size), Image.Resampling.BOX),
+                      dtype=np.float64) / 255.0
+    array = np.asarray(image, dtype=np.float64) / 255.0
+    extra = np.asarray([
+        float(array.std()),
+        float(np.abs(array[..., 0] - array[..., 1]).mean()
+              + np.abs(array[..., 2] - array[..., 1]).mean()),
+        cr._full_image_sharpness(image),
+    ])
+    vector = np.concatenate([grid.ravel(), extra])
+    return vector / (np.linalg.norm(vector) + 1e-8)
+
+
+def run_pixels(data_dir: Path) -> None:
+    groups = load_groups(data_dir)
+    features = {g.group_id: np.vstack([_pixel_feature(im) for im in g.images]) for g in groups}
+
+    ranks, sizes = [], []
+    for held in groups:
+        training = [g for g in groups if g.group_id != held.group_id]
+        win_fold, lose_fold = all_pairs(training)
+        emb = np.vstack([features[g.group_id] for g in training])
+        model = cr._fit_clip_ranker(emb, win_fold, lose_fold)
+        scores = model.predict_scores(features[held.group_id], None)
+        ranks.append(rank_from_scores(held.names, held.preferred, scores))
+        sizes.append(len(held.names))
+        print(f"  {held.group_id} 名次={ranks[-1]}")
+
+    row = {"features": f"16x16灰度+3统计（{features[groups[0].group_id].shape[1]}维）"}
+    row.update(summarize(ranks, sizes))
+    save(pd.DataFrame([row]), "pixels")
+    print(f"像素基线：Top-1={row['top1']}/20，Top-3={row['top3']}/20")
+
+
+# ---------------------------------------------------------------- 随机初始化 CLIP
+
+
+def run_random_clip(data_dir: Path, seed: int = 0) -> None:
+    import torch
+    from transformers import CLIPModel
+    from core.scene_classifier import get_classifier
+
+    classifier = get_classifier()
+    processor = classifier.pil_processor
+    config = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").config
+    torch.manual_seed(seed)
+    model = CLIPModel(config).eval()
+
+    inner = processor.image_processor
+    size = inner.crop_size
+    padding = tuple(round(value * 255) for value in inner.image_mean)
+
+    def encode(images):
+        inputs = processor(images=images, return_tensors="pt")
+        with torch.inference_mode():
+            pooled = model.vision_model(pixel_values=inputs["pixel_values"]).pooler_output
+            features = model.visual_projection(pooled)
+        return features / features.norm(dim=-1, keepdim=True)
+
+
+    def fake_encode(_classifier, images, *, full_frame=False, dual_view=False):
+        padded = [ImageOps.pad(image, (size["width"], size["height"]),
+                              method=Image.Resampling.BICUBIC, color=padding)
+                  for image in images]
+        if dual_view:
+            return torch.stack((encode(images), encode(padded)), dim=1)
+        if full_frame:
+            return encode(padded)
+        return encode(images)
+
+    saved = cr.encode_candidates
+    cr.encode_candidates = fake_encode
+    try:
+        groups = cr._load_prepared_groups(data_dir / "prepared", dual_view=True)
+        table = cr.cross_validate_groups(groups, ranking_input="clip_dual_view")
+    finally:
+        cr.encode_candidates = saved
+
+    row = {"encoder": "随机初始化ViT-B/32", "seed": seed}
+    row.update(summarize(table.preferred_rank.values, table.n_images.values))
+    save(pd.DataFrame([row]), "random_clip")
+    print(f"随机初始化CLIP：Top-1={row['top1']}/20，Top-3={row['top3']}/20")
+
+
+# ---------------------------------------------------------------- Oracle 场景
+
+
+def _scene_labels():
+    path = ROOT_DIR / "data" / "train_scene_labels.csv"
+    table = pd.read_csv(path, dtype=str, keep_default_na=False)
+    columns = list(table.columns)
+    group_col = next((c for c in columns if c.lower() in {"group_id", "group", "组", "组号"}), columns[0])
+    label_col = next((c for c in columns if c.lower() in {"scene", "scenes", "场景", "标签", "主场景"}),
+                     columns[1] if len(columns) > 1 else columns[0])
+    labels = {}
+    for _, row in table.iterrows():
+        truth = [scene for scene in cr.SCENES if scene in row[label_col]]
+        if row[group_col].strip() and truth:
+            labels[row[group_col].strip()] = truth
+    return labels
+
+
+def run_oracle(data_dir: Path) -> None:
+    labels = _scene_labels()
+    groups = load_groups(data_dir)
+    rows = []
+    for name, use_truth in (("CLIP零样本场景", False), ("真值场景(Oracle)", True)):
+        ranks, sizes, covered = [], [], 0
+        for held in groups:
+            truth = labels.get(held.group_id)
+            if truth is None:
+                continue
+            training = [g for g in groups if g.group_id != held.group_id]
+            model = cr._fit_preference_groups(training, ranking_input="clip_scene_adaptive")
+            probs = None
+            if use_truth:
+                vector = np.array([1.0 if scene in truth else 0.0 for scene in cr.SCENES])
+                probs = vector / vector.sum()
+            scores, _, _ = cr.score_images(held.images, held.embeddings, model,
+                                           ranking_input="clip_scene_adaptive", scene_probs=probs)
+            ranks.append(rank_from_scores(held.names, held.preferred, scores))
+            sizes.append(len(held.names))
+            covered += 1
+        row = {"scene_source": name, "groups": covered}
+        row.update(summarize(ranks, sizes))
+        rows.append(row)
+        print(f"{name}：Top-1={row['top1']}/{covered}")
+
+    save(pd.DataFrame(rows), "oracle")
+
+
+# ---------------------------------------------------------------- 入口
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["l2", "pairs", "pixels", "random-clip", "oracle"])
+    parser.add_argument("--data-dir", type=Path, default=ROOT_DIR / "data-dual")
+    args = parser.parse_args()
+
+    handlers = {
+        "l2": run_l2,
+        "pairs": run_pairs,
+        "pixels": run_pixels,
+        "random-clip": run_random_clip,
+        "oracle": run_oracle,
+    }
+    handlers[args.command](args.data_dir)
+
+
+if __name__ == "__main__":
+    main()
+#（注：内容由AI生成）
