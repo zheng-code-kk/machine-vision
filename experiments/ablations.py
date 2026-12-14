@@ -48,18 +48,18 @@ def edge_clutter(image: Image.Image) -> float:
     return float(np.clip((contrast.max() - 0.15) / 0.30, 0.0, 1.0))
 
 
-def subject_quality(image: Image.Image, laplacian: np.ndarray) -> tuple[float | None, float]:
-    """返回主体清晰度和完整度。主体不明确时返回空清晰度和中性完整度。"""
+def subject_quality(image: Image.Image, laplacian: np.ndarray) -> tuple[float | None, float | None]:
+    """返回主体清晰度和完整度。定位不可靠时没有观测值。"""
     mask = _foreground_mask(image)
     if mask is None:
-        return None, 1.0
+        return None, None
     y, x = np.nonzero(mask)
     width, height = x.max() - x.min() + 1, y.max() - y.min() + 1
     contact = max(mask[0].sum() / width, mask[-1].sum() / width,
                   mask[:, 0].sum() / height, mask[:, -1].sum() / height)
     inner = _subject_interior(mask, image.size)
     if inner.sum() < 64:
-        return None, 1.0
+        return None, None
     sharpness = float(np.log10(1.0 + laplacian[inner].var()))
     return sharpness, float(1.0 - contact) if contact >= 0.10 else 1.0
 
@@ -74,9 +74,10 @@ def blend_scores(clip, full, subject, completeness):
         subject_score[usable] = ((values - values.mean()) / max(values.std(), 0.10)).clip(-2, 2)
     else:
         usable[:] = False
-    # 完整度使用绝对扣分上限，避免组内微小差异经标准化放大。
+    # 无可靠测量时不扣分，但保留缺失状态，避免对外声称主体完整。
+    crop_penalty = np.where(np.isfinite(completeness), 1.0 - completeness, 0.0)
     score = (0.475 * _standardize(clip) + 0.375 * full_score + 0.10 * subject_score
-             - 0.05 * (1.0 - completeness))
+             - 0.05 * crop_penalty)
     return score, usable
 
 
@@ -129,7 +130,7 @@ def _subject_scores(images, clip):
         local, coverage = subject_quality(image, laplacian)
         subject.append(np.nan if local is None else local)
         completeness.append(coverage)
-    completeness = np.asarray(completeness)
+    completeness = np.asarray(completeness, dtype=float)
     scores, usable = blend_scores(clip, np.asarray(full), np.asarray(subject), completeness)
     return scores, usable, completeness
 
@@ -137,6 +138,8 @@ def _subject_scores(images, clip):
 def describe(mode, first):
     if mode == "clip":
         sharpness = "全图与主体清晰度" if first["subject_sharpness_used"] else "全图清晰度"
+        if "subject_completeness" not in first:
+            return f"排序结合了CLIP选片分和{sharpness}。主体定位不可靠，未评估完整度。"
         return f"排序结合了CLIP选片分、{sharpness}和主体完整度。"
     return {
         "clip_full": "该图的CLIP选片分和全图清晰度加权后最高。",
