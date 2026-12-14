@@ -1,4 +1,4 @@
-# 智能选片算法模型（分工A）
+# 智能选片算法模型
 
 从同一拍摄组中选出一张推荐照片，返回前三名、实际评分依据和可选的LLaVA画面解读。
 
@@ -14,7 +14,7 @@ python -m pip install -r requirements.txt
 
 ## 快速开始
 
-### B集选片
+### 选片
 
 在仓库根目录运行以下命令。输入单个拍摄组的原图目录，记录首选的原始文件名。
 
@@ -72,7 +72,7 @@ python prepare_candidates.py testA data-dual/prepared --testa-gt
 python clip_ranker.py --data-dir data-dual --scene-adaptive --cross-validate --out-model rank_model_clip_scene_adaptive_all_groups.pkl --cv-results results/leave_one_group_out_clip_scene_adaptive.csv
 ```
 
-|A集留一组交叉验证|Top-1|Top-3|平均名次|
+|留一组交叉验证|Top-1|Top-3|平均名次|
 |---|---:|---:|---:|
 |[固定55/25/20](results/leave_one_group_out_clip_dual_view.csv)|15/20|18/20|1.60|
 |[CLIP场景自适应](results/leave_one_group_out_clip_scene_adaptive.csv)|16/20|18/20|1.55|
