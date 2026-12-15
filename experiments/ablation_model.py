@@ -111,7 +111,7 @@ def run_pairs(data_dir: Path, seeds: int = 3) -> None:
     groups = load_groups(data_dir)
     rows = []
     for ratio in (1.0, 0.75, 0.5, 0.25):
-        collected = []
+        per_seed = []
         for seed in range(seeds):
             rng = np.random.default_rng(seed)
             ranks, sizes = [], []
@@ -123,14 +123,16 @@ def run_pairs(data_dir: Path, seeds: int = 3) -> None:
                                                ranking_input="clip_dual_view")
                 ranks.append(rank_from_scores(held.names, held.preferred, scores))
                 sizes.append(len(held.names))
-            collected.append(ranks)
-        mean_ranks = np.mean(np.asarray(collected, dtype=float), axis=0)
+            per_seed.append(summarize(ranks, sizes))
         row = {"pair_ratio": ratio,
-               "pairs": int(round(sum(len(g.names) - 1 for g in groups) * ratio))}
-        row.update(summarize(mean_ranks, sizes))
+               "pairs": int(round(sum(len(g.names) - 1 for g in groups) * ratio)),
+               "seed_top1": "/".join(str(s["top1"]) for s in per_seed)}
+        row["top1"] = round(float(np.mean([s["top1"] for s in per_seed])), 2)
+        row["top3"] = round(float(np.mean([s["top3"] for s in per_seed])), 2)
+        row["mean_rank"] = round(float(np.mean([s["mean_rank"] for s in per_seed])), 3)
+        row["pairwise"] = round(float(np.mean([s["pairwise"] for s in per_seed])), 4)
         rows.append(row)
-        print(f"保留{ratio:.0%}偏好对：Top-1={row['top1']}/20")
-
+        print(f"保留{ratio:.0%}偏好对：{row['seed_top1']} 均值={row['top1']}")
     save(pd.DataFrame(rows), "pairs")
 
 
@@ -175,51 +177,47 @@ def run_pixels(data_dir: Path) -> None:
 # ---------------------------------------------------------------- 随机初始化 CLIP
 
 
-def run_random_clip(data_dir: Path, seed: int = 0) -> None:
-    import torch
+def run_random_clip(data_dir: Path, seeds=(0, 1, 2)) -> None:
+    import torch, transformers
     from transformers import CLIPModel
     from core.scene_classifier import get_classifier
-
-    classifier = get_classifier()
-    processor = classifier.pil_processor
+    print("torch", torch.__version__, "transformers", transformers.__version__)
+    processor = get_classifier().pil_processor
     config = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").config
-    torch.manual_seed(seed)
-    model = CLIPModel(config).eval()
-
     inner = processor.image_processor
-    size = inner.crop_size
-    padding = tuple(round(value * 255) for value in inner.image_mean)
+    size, padding = inner.crop_size, tuple(round(v * 255) for v in inner.image_mean)
+    rows = []
+    for seed in seeds:
+        torch.manual_seed(seed)
+        model = CLIPModel(config).eval()
+        def encode(images, _m=model):
+            inputs = processor(images=images, return_tensors="pt")
+            with torch.inference_mode():
+                pooled = _m.vision_model(pixel_values=inputs["pixel_values"]).pooler_output
+                feats = _m.visual_projection(pooled)
+            return feats / feats.norm(dim=-1, keepdim=True)
+        def fake_encode(_classifier, images, *, full_frame=False, dual_view=False, _e=encode):
+            padded = [ImageOps.pad(im, (size["width"], size["height"]),
+                                   method=Image.Resampling.BICUBIC, color=padding) for im in images]
+            if dual_view:
+                return torch.stack((_e(images), _e(padded)), dim=1)
+            return _e(padded) if full_frame else _e(images)
+        saved = cr.encode_candidates
+        cr.encode_candidates = fake_encode
+        try:
+            groups = cr._load_prepared_groups(data_dir / "prepared", dual_view=True)
+            table = cr.cross_validate_groups(groups, ranking_input="clip_dual_view")
+        finally:
+            cr.encode_candidates = saved
+        row = {"encoder": "随机初始化ViT-B/32", "seed": seed}
+        row.update(summarize(table.preferred_rank.values, table.n_images.values))
+        rows.append(row)
+        print(f"seed={seed}: Top-1={row['top1']}/20  Top-3={row['top3']}/20")
+    df = pd.DataFrame(rows)
+    df["top1_mean"] = round(df.top1.mean(), 3)
+    df["top3_mean"] = round(df.top3.mean(), 3)
+    save(df, "random_clip")
 
-    def encode(images):
-        inputs = processor(images=images, return_tensors="pt")
-        with torch.inference_mode():
-            pooled = model.vision_model(pixel_values=inputs["pixel_values"]).pooler_output
-            features = model.visual_projection(pooled)
-        return features / features.norm(dim=-1, keepdim=True)
-
-
-    def fake_encode(_classifier, images, *, full_frame=False, dual_view=False):
-        padded = [ImageOps.pad(image, (size["width"], size["height"]),
-                              method=Image.Resampling.BICUBIC, color=padding)
-                  for image in images]
-        if dual_view:
-            return torch.stack((encode(images), encode(padded)), dim=1)
-        if full_frame:
-            return encode(padded)
-        return encode(images)
-
-    saved = cr.encode_candidates
-    cr.encode_candidates = fake_encode
-    try:
-        groups = cr._load_prepared_groups(data_dir / "prepared", dual_view=True)
-        table = cr.cross_validate_groups(groups, ranking_input="clip_dual_view")
-    finally:
-        cr.encode_candidates = saved
-
-    row = {"encoder": "随机初始化ViT-B/32", "seed": seed}
-    row.update(summarize(table.preferred_rank.values, table.n_images.values))
-    save(pd.DataFrame([row]), "random_clip")
-    print(f"随机初始化CLIP：Top-1={row['top1']}/20，Top-3={row['top3']}/20")
 
 
 # ---------------------------------------------------------------- Oracle 场景
