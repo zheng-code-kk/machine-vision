@@ -103,6 +103,23 @@ python -m core.clip_ranker --data-dir data-dual --scene-adaptive --cross-validat
 
 场景比例为人工预设，模型选择也参考了A集。Top-1多命中一组，仍需独立数据验证。可用`python -m evaluation.evaluate_scene_weights`复现对照，或查看[场景识别对照结果](results/leave_one_group_out_scene_weights.json)。
 
+### 训练组覆盖率对照
+
+每折只保留25%的偏好对时，先从每个训练组各抽一对，再随机补足，能否提高选片命中数？我们在同一批A集照片上用固定55/25/20双视角模型做了对照。两种方法在每一折使用相同数量的偏好对。
+
+|抽样方法|每折偏好对|平均覆盖训练组|覆盖率|平均Top-1|平均Top-3|
+|---|---:|---:|---:|---:|---:|
+|合并后随机抽样|22～24|13.32/19|70.1%|11.67/20|17.67/20|
+|每组先抽一对|22～24|19/19|100%|13.33/20|17.67/20|
+
+三个种子下，Top-1分别多命中0组、3组和2组。每组先抽一对也会增加小组的抽样机会，结果仅反映这20组照片上的差异。
+
+按上节导出一次候选图后，运行以下命令即可生成[五种设置的汇总表](results/ablation_model_coverage.csv)和[300条逐折记录](results/ablation_model_coverage_folds.csv)。抽样规则和论文附录命令见[实验说明](experiments/README.md#训练组覆盖率对照)。
+
+```bash
+python -m experiments.ablation_model coverage --data-dir data-dual
+```
+
 ## 数据与测试
 
 `testA/`保存119张原图，`data/`保存历史划分清单、特征表、偏好对和人工场景标注。历史15＋5流程按清单引用原图。`testC/`单独保留，未参与正式训练。

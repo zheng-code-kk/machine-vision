@@ -6,6 +6,7 @@
 用法：
     python -m experiments.ablation_model l2            # L2 正则强度
     python -m experiments.ablation_model pairs         # 训练对规模
+    python -m experiments.ablation_model coverage      # 同等偏好对数量下的训练组覆盖率
     python -m experiments.ablation_model pixels        # 像素/手工特征基线（完全不用CLIP）
     python -m experiments.ablation_model random-clip   # 随机初始化CLIP（破坏预训练语义）
     python -m experiments.ablation_model oracle        # 用真值场景（场景识别的上界）
@@ -51,20 +52,34 @@ def rank_from_scores(names, preferred, scores):
     return int(table.loc[table.image_name.eq(preferred), "rank"].iloc[0])
 
 
-def all_pairs(groups, ratio=1.0, rng=None):
+def all_pairs(groups, ratio=1.0, rng=None, *, cover=False):
     """每组“选中图 vs 其余每张”，可选按比例抽样偏好对。"""
     win, lose = [], []
+    group_ranges = []
     offset = 0
     for group in groups:
+        start = len(win)
         winner = group.names.index(group.preferred)
         for index in range(len(group.names)):
             if index != winner:
                 win.append(offset + winner)
                 lose.append(offset + index)
+        group_ranges.append(range(start, len(win)))
         offset += len(group.names)
-    if ratio < 1.0 and rng is not None and len(win) > 1:
-        keep = max(1, int(round(len(win) * ratio)))
-        picked = rng.choice(len(win), size=keep, replace=False)
+    if ratio < 1.0:
+        if rng is None:
+            raise ValueError("抽样时须传入随机数生成器。")
+        keep = max(1, round(len(win) * ratio))
+        if cover:
+            if keep < len(group_ranges):
+                raise ValueError(f"每折只有{keep}对，无法覆盖{len(group_ranges)}个训练组。")
+            # 每组先取一对，再从未选中的偏好对中无放回补足同一折的预算。
+            first = [rng.choice(indices) for indices in group_ranges]
+            remaining = np.setdiff1d(np.arange(len(win)), first)
+            extra = rng.choice(remaining, size=keep - len(first), replace=False)
+            picked = np.concatenate((first, extra))
+        else:
+            picked = rng.choice(len(win), size=keep, replace=False)
         win = [win[i] for i in picked]
         lose = [lose[i] for i in picked]
     return win, lose
@@ -107,22 +122,37 @@ def run_l2(data_dir: Path) -> None:
 # ---------------------------------------------------------------- 训练对规模
 
 
+PAIR_RATIOS = (1.0, 0.75, 0.5, 0.25)
+
+
+def pair_folds(groups, ratio, seed, *, cover=False):
+    """同一种抽样方法、比例和种子下，按组顺序连续抽样，逐折重训排序头。"""
+    rng = np.random.default_rng(seed)
+    for held in groups:
+        training = [g for g in groups if g.group_id != held.group_id]
+        win, lose = all_pairs(training, ratio, rng, cover=cover)
+        model = cr._fit_views(training, win, lose, "clip_dual_view")
+        scores, _, _ = cr.score_images(held.images, held.embeddings, model,
+                                       ranking_input="clip_dual_view")
+        rank = rank_from_scores(held.names, held.preferred, scores)
+        yield {
+            "sampling": "cover" if cover else "pool",
+            "ratio": ratio, "seed": seed, "held_out": held.group_id,
+            "training_pairs": len(win),
+            # 每组只有一个选中图，其在拼接后的训练数组中有唯一索引。
+            "groups_with_pairs": len(set(win)),
+            "truth_rank": rank, "top1_hit": int(rank == 1), "top3_hit": int(rank <= 3),
+        }
+
+
 def run_pairs(data_dir: Path, seeds: int = 3) -> None:
     groups = load_groups(data_dir)
+    sizes = [len(g.names) for g in groups]
     rows = []
-    for ratio in (1.0, 0.75, 0.5, 0.25):
+    for ratio in PAIR_RATIOS:
         per_seed = []
         for seed in range(seeds):
-            rng = np.random.default_rng(seed)
-            ranks, sizes = [], []
-            for held in groups:
-                training = [g for g in groups if g.group_id != held.group_id]
-                win, lose = all_pairs(training, ratio, rng)
-                model = cr._fit_views(training, win, lose, "clip_dual_view")
-                scores, _, _ = cr.score_images(held.images, held.embeddings, model,
-                                               ranking_input="clip_dual_view")
-                ranks.append(rank_from_scores(held.names, held.preferred, scores))
-                sizes.append(len(held.names))
+            ranks = [fold["truth_rank"] for fold in pair_folds(groups, ratio, seed)]
             per_seed.append(summarize(ranks, sizes))
         row = {"pair_ratio": ratio,
                "pairs": int(round(sum(len(g.names) - 1 for g in groups) * ratio)),
@@ -134,6 +164,44 @@ def run_pairs(data_dir: Path, seeds: int = 3) -> None:
         rows.append(row)
         print(f"保留{ratio:.0%}偏好对：{row['seed_top1']} 均值={row['top1']}")
     save(pd.DataFrame(rows), "pairs")
+
+
+def evaluate_coverage(groups):
+    """保留训练规模实验的四档基线，在25%下增加等量的逐组抽样。"""
+    settings = [("pool", ratio) for ratio in PAIR_RATIOS] + [("cover", 0.25)]
+    return pd.DataFrame(
+        fold
+        for mode, ratio in settings
+        for seed in range(3)
+        for fold in pair_folds(groups, ratio, seed, cover=mode == "cover")
+    )
+
+
+def summarize_coverage(folds):
+    rows = []
+    for (mode, ratio), block in folds.groupby(["sampling", "ratio"], sort=False):
+        counts = block.groupby("seed")[["top1_hit", "top3_hit"]].sum()
+        n_groups = block.held_out.nunique()
+        covered = block.groups_with_pairs.mean()
+        rows.append({
+            "sampling": mode, "ratio": ratio,
+            "pairs_min": block.training_pairs.min(), "pairs_max": block.training_pairs.max(),
+            "training_groups": n_groups - 1, "mean_groups_with_pairs": round(covered, 2),
+            "coverage_pct": round(100 * covered / (n_groups - 1), 1),
+            "seed_top1": "/".join(counts.top1_hit.astype(str)),
+            "seed_top3": "/".join(counts.top3_hit.astype(str)),
+            "top1": round(counts.top1_hit.mean(), 2), "top3": round(counts.top3_hit.mean(), 2),
+            "mean_rank": round(block.truth_rank.mean(), 3),
+        })
+    return pd.DataFrame(rows)
+
+
+def run_coverage(data_dir: Path) -> None:
+    folds = evaluate_coverage(load_groups(data_dir))
+    summary = summarize_coverage(folds)
+    save(folds, "coverage_folds")
+    save(summary, "coverage")
+    print(summary.to_string(index=False))
 
 
 # ---------------------------------------------------------------- 像素基线
@@ -273,13 +341,14 @@ def run_oracle(data_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["l2", "pairs", "pixels", "random-clip", "oracle"])
+    parser.add_argument("command", choices=["l2", "pairs", "coverage", "pixels", "random-clip", "oracle"])
     parser.add_argument("--data-dir", type=Path, default=ROOT_DIR / "data-dual")
     args = parser.parse_args()
 
     handlers = {
         "l2": run_l2,
         "pairs": run_pairs,
+        "coverage": run_coverage,
         "pixels": run_pixels,
         "random-clip": run_random_clip,
         "oracle": run_oracle,
